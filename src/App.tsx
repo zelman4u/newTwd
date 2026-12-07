@@ -29,6 +29,7 @@ import {
   saveActiveTariffConfig,
   WaterTariffConfig,
 } from './utils/tariffCalculator';
+import { initRealtimeSocket } from './services/realtimeSocket';
 
 const pageMotionVariants = {
   initial: { opacity: 0, y: 10, scale: 0.996 },
@@ -179,12 +180,34 @@ function AppContent() {
     };
 
     window.addEventListener('twd_database_updated', handleDbSync);
+    window.addEventListener('twd_tariff_updated', handleDbSync);
     window.addEventListener('storage', handleDbSync);
+
+    const unsubscribeRealtime = initRealtimeSocket((msg) => {
+      if (msg?.type === 'ANNOUNCEMENT_PUBLISHED' && msg.payload?.announcement) {
+        setAnnouncements(mockDb.mergeExternalAnnouncements([msg.payload.announcement]));
+      } else if (msg?.type === 'tariff:updated' && msg.payload?.config) {
+        const incoming = msg.payload.config;
+        if (isOfficialBaselineSchemaConfig(incoming)) {
+          const sanitized = sanitizeWaterTariffConfig(incoming as WaterTariffConfig);
+          const cur = getActiveTariffConfig();
+          if (
+            Number(sanitized.version || 0) > Number(cur.version || 0) ||
+            (Number(sanitized.version || 0) === Number(cur.version || 0) &&
+              new Date(sanitized.updatedAt || 0).getTime() > new Date(cur.updatedAt || 0).getTime())
+          ) {
+            saveActiveTariffConfig(sanitized);
+          }
+        }
+      }
+    });
 
     return () => {
       stopGracePeriodScanner();
       window.removeEventListener('twd_database_updated', handleDbSync);
+      window.removeEventListener('twd_tariff_updated', handleDbSync);
       window.removeEventListener('storage', handleDbSync);
+      unsubscribeRealtime();
     };
   }, []);
 

@@ -5133,9 +5133,13 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
                     Official Tagoloan Water District Tariff Schedule
                   </h4>
                   <p className="text-sm text-slate-300 max-w-2xl leading-[1.6]">
-                    Baseline rate under Board Resolution {activeTariff.resolutionNumber}:{' '}
-                    {consumerRecord?.consumerType === 'Commercial' ? 'Commercial' : 'Domestic / Residential'} is set at{' '}
+                    LWUA progressive rate under Board Resolution {activeTariff.resolutionNumber}:{' '}
+                    {consumerRecord?.consumerType === 'Commercial' ? 'Commercial' : 'Domestic / Residential'} minimum (0–10 m³) is{' '}
                     <strong className="text-emerald-400 font-mono tabular-nums">
+                      ₱{(consumerRecord?.consumerType === 'Commercial' ? activeTariff.commercial.baseMinCharge : activeTariff.residential.baseMinCharge).toFixed(2)}
+                    </strong>{' '}
+                    with excess from{' '}
+                    <strong className="text-sky-300 font-mono tabular-nums">
                       ₱{getEffectiveRatePerM3(consumerRecord?.consumerType === 'Commercial' ? 'Commercial' : 'Residential', activeTariff).toFixed(2)}/m³
                     </strong>{' '}
                     plus <strong className="text-indigo-300 font-mono tabular-nums">{(activeTariff.franchiseTaxRate * 100).toFixed(0)}% Franchise Tax</strong> and{' '}
@@ -9139,9 +9143,9 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
                   {consumerRecord?.consumerType === 'Commercial' ? (
                     <>
                       <tr className="bg-blue-950/40">
-                        <td className="py-2 px-3.5 font-bold text-white">Official Baseline Rate</td>
-                        <td className="py-2 px-3.5 text-slate-400 font-mono tabular-nums">1 – 10 m³</td>
-                        <td className="py-2 px-3.5 text-right font-mono tabular-nums font-bold text-blue-400">₱{getEffectiveRatePerM3('Commercial', activeTariff).toFixed(2)} / m³</td>
+                        <td className="py-2 px-3.5 font-bold text-white">Minimum Charge (Flat)</td>
+                        <td className="py-2 px-3.5 text-slate-400 font-mono tabular-nums">0 – 10 m³</td>
+                        <td className="py-2 px-3.5 text-right font-mono tabular-nums font-bold text-blue-400">₱{activeTariff.commercial.baseMinCharge.toFixed(2)}</td>
                       </tr>
                       <tr className="hover:bg-slate-850">
                         <td className="py-2 px-3.5">Tier 1: Incremental</td>
@@ -9172,9 +9176,9 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
                   ) : (
                     <>
                       <tr className="bg-emerald-950/40">
-                        <td className="py-2 px-3.5 font-bold text-white">Official Baseline Rate</td>
-                        <td className="py-2 px-3.5 text-slate-400 font-mono tabular-nums">1 – 10 m³</td>
-                        <td className="py-2 px-3.5 text-right font-mono tabular-nums font-bold text-emerald-400">₱{getEffectiveRatePerM3('Residential', activeTariff).toFixed(2)} / m³</td>
+                        <td className="py-2 px-3.5 font-bold text-white">Minimum Charge (Flat)</td>
+                        <td className="py-2 px-3.5 text-slate-400 font-mono tabular-nums">0 – 10 m³</td>
+                        <td className="py-2 px-3.5 text-right font-mono tabular-nums font-bold text-emerald-400">₱{activeTariff.residential.baseMinCharge.toFixed(2)}</td>
                       </tr>
                       <tr className="hover:bg-slate-850">
                         <td className="py-2 px-3.5">Tier 1: Incremental</td>
@@ -9192,9 +9196,14 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
                         <td className="py-2 px-3.5 text-right font-mono tabular-nums text-white">₱{activeTariff.residential.tier3_rate.toFixed(2)} / m³</td>
                       </tr>
                       <tr className="hover:bg-slate-850">
-                        <td className="py-2 px-3.5">Tier 4: Heavy Consumption</td>
-                        <td className="py-2 px-3.5 text-slate-400 font-mono tabular-nums">41+ m³</td>
+                        <td className="py-2 px-3.5">Tier 4: High Domestic</td>
+                        <td className="py-2 px-3.5 text-slate-400 font-mono tabular-nums">41 – 50 m³</td>
                         <td className="py-2 px-3.5 text-right font-mono tabular-nums text-white">₱{activeTariff.residential.tier4_rate.toFixed(2)} / m³</td>
+                      </tr>
+                      <tr className="hover:bg-slate-850">
+                        <td className="py-2 px-3.5">Tier 5: Heavy Consumption</td>
+                        <td className="py-2 px-3.5 text-slate-400 font-mono tabular-nums">51+ m³</td>
+                        <td className="py-2 px-3.5 text-right font-mono tabular-nums text-white">₱{activeTariff.residential.tier5_rate.toFixed(2)} / m³</td>
                       </tr>
                     </>
                   )}
@@ -9203,7 +9212,7 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400 font-mono tabular-nums">
-              <span>Residential: <strong className="text-emerald-400">₱{getEffectiveRatePerM3('Residential', activeTariff).toFixed(2)}/m³</strong> · Commercial: <strong className="text-blue-400">₱{getEffectiveRatePerM3('Commercial', activeTariff).toFixed(2)}/m³</strong></span>
+              <span>Residential Min: <strong className="text-emerald-400">₱{activeTariff.residential.baseMinCharge.toFixed(2)}</strong> · Commercial Min: <strong className="text-blue-400">₱{activeTariff.commercial.baseMinCharge.toFixed(2)}</strong> (0–10 m³)</span>
               <span>Franchise Tax: <strong className="text-slate-200">{(activeTariff.franchiseTaxRate * 100).toFixed(0)}%</strong> · Late Penalty: <strong className="text-slate-200">{(activeTariff.latePaymentSurchargeRate * 100).toFixed(0)}%</strong></span>
             </div>
           </div>

@@ -22,6 +22,11 @@ import {
   isConsumerExtensionActive,
   parseLocalDateEndOfDayMs,
 } from '../../utils/tariffCalculator';
+import {
+  OFFICIAL_GENERAL_MANAGER_NAME,
+  OFFICIAL_GENERAL_MANAGER_TITLE,
+  printOfficialReportElement,
+} from '../../utils/receiptPdfGenerator';
 
 interface DisconnectionNoticeSummaryModalProps {
   isOpen: boolean;
@@ -62,11 +67,16 @@ export const DisconnectionNoticeSummaryModal: React.FC<DisconnectionNoticeSummar
   const totalArrearsSum = filteredConsumers.reduce((sum, c) => sum + (c.outstandingBalance || 0), 0);
 
   const handlePrint = () => {
-    try {
-      window.print();
-    } catch (e) {
-      console.warn('Sandboxed window.print prevented by container:', e);
-    }
+    const isSingle = activeView === 'single_notice' && Boolean(selectedConsumerForNotice);
+    printOfficialReportElement(
+      isSingle ? 'single-notice-letter' : 'disconnection-summary-print-doc',
+      {
+        orientation: isSingle ? 'portrait' : 'landscape',
+        title: isSingle
+          ? `Tagoloan Water District - Disconnection Notice (${selectedConsumerForNotice?.accountNumber || ''})`
+          : 'Tagoloan Water District - Disconnection Notice Summary & Cutoff Roster',
+      }
+    );
   };
 
   return (
@@ -322,26 +332,24 @@ export const DisconnectionNoticeSummaryModal: React.FC<DisconnectionNoticeSummar
               </div>
 
               {/* Signatures for Official Report */}
-              <div className="pt-8 grid grid-cols-3 gap-6 text-center text-xs print:grid">
+              <div className="print-avoid-break pt-8 grid grid-cols-3 gap-6 text-center text-xs print:grid">
                 <div className="space-y-8">
                   <p className="text-[11px] text-slate-400 print:text-slate-600">Prepared by:</p>
-                  <div className="border-t border-slate-700 print:border-black pt-1">
-                    <p className="font-bold text-white print:text-black">Billing &amp; Commercial Division</p>
-                    <p className="text-[10px] text-slate-400 print:text-slate-600">Tagoloan Water District</p>
+                  <div className="border-t border-slate-700 print:border-black pt-1.5">
+                    <p className="text-[10px] text-slate-400 print:text-slate-600">Signature over Printed Name</p>
                   </div>
                 </div>
                 <div className="space-y-8">
                   <p className="text-[11px] text-slate-400 print:text-slate-600">Inspected by:</p>
-                  <div className="border-t border-slate-700 print:border-black pt-1">
-                    <p className="font-bold text-white print:text-black">Field Operations / Disconnection Officer</p>
-                    <p className="text-[10px] text-slate-400 print:text-slate-600">Tagoloan Water District</p>
+                  <div className="border-t border-slate-700 print:border-black pt-1.5">
+                    <p className="text-[10px] text-slate-400 print:text-slate-600">Signature over Printed Name</p>
                   </div>
                 </div>
                 <div className="space-y-8">
                   <p className="text-[11px] text-slate-400 print:text-slate-600">Approved by:</p>
-                  <div className="border-t border-slate-700 print:border-black pt-1">
-                    <p className="font-bold text-white print:text-black">General Manager</p>
-                    <p className="text-[10px] text-slate-400 print:text-slate-600">Tagoloan Water District</p>
+                  <div className="border-t border-slate-700 print:border-black pt-1.5">
+                    <p className="font-bold text-white print:text-black">{OFFICIAL_GENERAL_MANAGER_NAME}</p>
+                    <p className="text-[10px] text-slate-400 print:text-slate-600">{OFFICIAL_GENERAL_MANAGER_TITLE}, Tagoloan Water District</p>
                   </div>
                 </div>
               </div>
@@ -394,17 +402,18 @@ export const DisconnectionNoticeSummaryModal: React.FC<DisconnectionNoticeSummar
                     Please note: Disconnected accounts remain accessible in inactive mode, and all prior billing liabilities remain fully accountable to this account. Lines remaining inactive for six (6) months become eligible for assumption transfer.
                   </p>
 
-                  <div className="pt-6 grid grid-cols-2 gap-4 text-center text-xs">
-                    <div className="space-y-6">
+                  <div className="print-avoid-break pt-6 grid grid-cols-2 gap-6 text-center text-xs">
+                    <div className="space-y-8">
                       <p className="text-slate-400 print:text-slate-600">Issued by:</p>
                       <div className="border-t border-slate-700 print:border-black pt-1.5">
-                        <p className="font-bold">Commercial Accounts Officer</p>
+                        <p className="text-[10px] text-slate-400 print:text-slate-600">Signature over Printed Name</p>
                       </div>
                     </div>
-                    <div className="space-y-6">
+                    <div className="space-y-8">
                       <p className="text-slate-400 print:text-slate-600">Approved by:</p>
                       <div className="border-t border-slate-700 print:border-black pt-1.5">
-                        <p className="font-bold">General Manager, TWD</p>
+                        <p className="font-bold text-white print:text-black">{OFFICIAL_GENERAL_MANAGER_NAME}</p>
+                        <p className="text-[10px] text-slate-400 print:text-slate-600">{OFFICIAL_GENERAL_MANAGER_TITLE}, Tagoloan Water District</p>
                       </div>
                     </div>
                   </div>

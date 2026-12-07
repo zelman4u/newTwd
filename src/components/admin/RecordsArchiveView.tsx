@@ -24,8 +24,11 @@ import {
   Clock, 
   Database,
   ArrowUpDown,
-  X
+  X,
+  FileDown
 } from 'lucide-react';
+import jsPDF from 'jspdf';
+import autoTable from 'jspdf-autotable';
 import { Consumer, WaterMeter, MeterReading, AuditLog } from '../../types';
 import { TablePagination } from '../common/TablePagination';
 import { SmartSearchBar } from '../common/SmartSearchBar';
@@ -33,7 +36,6 @@ import { Modal, ModalHeader, ModalBody, ModalFooter, ModalButton } from '../ui/M
 import { smartMatch } from '../../utils/smartSearch';
 import {
   isOfficialBillIssued,
-  getEffectiveRatePerM3,
   getReadingTotalAssessment
 } from '../../utils/tariffCalculator';
 import { isPendingConsumerStatus } from '../../utils/installationWorkflow';
@@ -44,6 +46,13 @@ import {
   compareReadingsCanonical,
 } from '../../utils/canonicalSort';
 import { formatOdometerReading } from '../../utils/odometer';
+import {
+  OFFICIAL_GENERAL_MANAGER_NAME,
+  OFFICIAL_GENERAL_MANAGER_TITLE,
+  loadImageAsPngDataUrl,
+  printOfficialReportElement,
+} from '../../utils/receiptPdfGenerator';
+import { useToast } from '../../context/ToastContext';
 
 interface RecordsArchiveViewProps {
   recordsTab: 'consumers' | 'meters' | 'readings' | 'bills' | 'payments' | 'audit';
@@ -92,6 +101,7 @@ export const RecordsArchiveView: React.FC<RecordsArchiveViewProps> = ({
   handleDeleteReading,
   exportToCsv
 }) => {
+  const toast = useToast();
   const [currentPage, setCurrentPage] = useState(1);
   const [selectedArchiveRecord, setSelectedArchiveRecord] = useState<{
     type: 'consumer' | 'meter' | 'reading' | 'bill' | 'payment' | 'audit';
@@ -101,7 +111,8 @@ export const RecordsArchiveView: React.FC<RecordsArchiveViewProps> = ({
     scope: 'current_tab' | 'all_tabs' | 'single';
     singleRecord?: { type: 'consumer' | 'meter' | 'reading' | 'bill' | 'payment' | 'audit'; data: any };
   } | null>(null);
-  const [archivePrintTheme, setArchivePrintTheme] = useState<'dark' | 'paper'>('dark');
+  const [archivePrintTheme, setArchivePrintTheme] = useState<'dark' | 'paper'>('paper');
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
 
   useEffect(() => {
     setCurrentPage(1);
@@ -142,9 +153,11 @@ export const RecordsArchiveView: React.FC<RecordsArchiveViewProps> = ({
   const verifiedReadings = readings.filter(r => r.status === 'verified').length;
 
   const bills = readings.filter(r => isOfficialBillIssued(r));
-  const paidBills = bills.filter(r => r.paymentStatus === 'paid');
+  const paidBills = bills.filter(r => r.paymentStatus === 'paid' || (r.paymentStatus === 'partial' && Number(r.paidAmount || 0) > 0));
   const totalCollectedAmount = paidBills.reduce((acc, r) => {
-    const cost = r.paidAmount && r.paidAmount > 0 ? r.paidAmount : calculateCostOf(r, r.classification);
+    const cost = r.paidAmount && r.paidAmount > 0
+      ? r.paidAmount
+      : (r.paymentStatus === 'paid' ? calculateCostOf(r, r.classification) : 0);
     return acc + cost;
   }, 0);
 
@@ -362,6 +375,391 @@ export const RecordsArchiveView: React.FC<RecordsArchiveViewProps> = ({
     }
   };
 
+  // Build autoTable headers & rows for any Archive Module
+  const buildArchivePdfTable = (modKey: ArchiveModuleKey): { head: string[][]; body: string[][] } => {
+    if (modKey === 'consumers') {
+      return {
+        head: [['ACCOUNT #', 'CONSUMER NAME', 'SERVICE ADDRESS', 'METER #', 'CLASS', 'STATUS']],
+        body: filteredConsumers.length > 0
+          ? filteredConsumers.map((c) => [
+              c.accountNumber || 'PENDING ID',
+              c.name || 'N/A',
+              c.address || 'N/A',
+              c.meterNumber || 'Pending',
+              c.consumerType || 'Residential',
+              (c.status || 'active').toUpperCase(),
+            ])
+          : [['-', 'No consumer records match the active filter.', '-', '-', '-', '-']],
+      };
+    }
+    if (modKey === 'meters') {
+      return {
+        head: [['METER TAG #', 'BRAND / MODEL', 'COMMISSIONING DATE', 'ASSIGNED ACCOUNT #', 'STATUS']],
+        body: filteredMeters.length > 0
+          ? filteredMeters.map((m) => [
+              m.meterNumber || 'N/A',
+              m.brand || 'N/A',
+              m.installationDate || 'N/A',
+              m.linkedAccountNumber || 'Unassigned',
+              (m.status === 'maintenance' ? 'UNDER MAINTENANCE' : m.status || 'active').toUpperCase(),
+            ])
+          : [['-', 'No meter records match the active filter.', '-', '-', '-']],
+      };
+    }
+    if (modKey === 'readings') {
+      return {
+        head: [['READING ID', 'ACCOUNT #', 'CONSUMER NAME', 'DIAL (PREV -> CURR)', 'VOLUME', 'DATE', 'READER', 'STATUS']],
+        body: filteredReadings.length > 0
+          ? filteredReadings.map((r) => [
+              r.id || 'N/A',
+              r.accountNumber || 'N/A',
+              r.consumerName || 'N/A',
+              `${formatOdometerReading(r.previousReading)} -> ${formatOdometerReading(r.currentReading)}`,
+              `${r.consumption ?? 0} m³`,
+              r.readingDate || 'N/A',
+              r.meterReaderName || 'Field Reader',
+              (r.status || 'pending').toUpperCase(),
+            ])
+          : [['-', '-', 'No reading records match the active filter.', '-', '-', '-', '-', '-']],
+      };
+    }
+    if (modKey === 'bills') {
+      return {
+        head: [['BILLING PERIOD', 'ACCOUNT #', 'CONSUMER NAME', 'VOLUME', 'ASSESSED AMOUNT (PHP)', 'STATUS']],
+        body: filteredBills.length > 0
+          ? filteredBills.map((b) => [
+              b.billingPeriod || 'Current Period',
+              b.accountNumber || 'N/A',
+              b.consumerName || 'N/A',
+              `${b.consumption ?? 0} m³`,
+              `PHP ${calculateCostOf(b, b.classification).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+              (b.paymentStatus || 'unpaid').toUpperCase(),
+            ])
+          : [['-', '-', 'No bill records match the active filter.', '-', 'PHP 0.00', '-']],
+      };
+    }
+    if (modKey === 'payments') {
+      return {
+        head: [['OFFICIAL RECEIPT #', 'PAYMENT DATE', 'ACCOUNT #', 'CONSUMER NAME', 'METHOD', 'SETTLED AMOUNT (PHP)']],
+        body: filteredPayments.length > 0
+          ? filteredPayments.map((p) => {
+              const amt = p.paidAmount && p.paidAmount > 0 ? p.paidAmount : calculateCostOf(p, p.classification);
+              return [
+                p.orNumber || p.transactionId || p.paymentReference || 'OR-OFFICIAL',
+                p.paymentDate || p.readingDate || 'N/A',
+                p.accountNumber || 'N/A',
+                p.consumerName || 'N/A',
+                p.paymentMethod || 'Cash',
+                `PHP ${amt.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+              ];
+            })
+          : [['-', '-', '-', 'No payment receipts match the active filter.', '-', 'PHP 0.00']],
+      };
+    }
+    return {
+      head: [['AUDIT TIMESTAMP', 'USER OPERATOR', 'ACTION CODE', 'OPERATION DETAILS', 'HOST IP']],
+      body: filteredAuditLogs.length > 0
+        ? filteredAuditLogs.map((log) => [
+            log.timestamp ? new Date(log.timestamp).toLocaleString() : 'N/A',
+            log.userName || 'System',
+            log.action || 'EVENT',
+            log.details || '-',
+            log.ipAddress || '127.0.0.1',
+          ])
+        : [['-', '-', '-', 'No audit log entries match the active filter.', '-']],
+    };
+  };
+
+  // Build Single-Record rows for PDF extract
+  const buildSingleRecordPdfRows = (record: { type: 'consumer' | 'meter' | 'reading' | 'bill' | 'payment' | 'audit'; data: any }): string[][] => {
+    const { type, data } = record;
+    if (type === 'consumer') {
+      return [
+        ['Account Number', data.accountNumber || 'Pending ID'],
+        ['Consumer Name', data.name || 'N/A'],
+        ['Assigned Meter #', data.meterNumber || 'Pending Meter'],
+        ['Classification', data.consumerType || 'Residential'],
+        ['Business Name (DBA)', data.businessName || '-'],
+        ['Contact Number', data.contactNumber || 'N/A'],
+        ['Email Address', data.email || 'N/A'],
+        ['Service Address', data.address || 'N/A'],
+        ['Connection Status', (data.status || 'active').toUpperCase()],
+        ['Application #', data.applicationNumber || '-'],
+      ];
+    }
+    if (type === 'meter') {
+      return [
+        ['Meter Tag Number', data.meterNumber || 'N/A'],
+        ['Manufacturer / Brand', data.brand || 'N/A'],
+        ['Commissioning Date', data.installationDate || 'N/A'],
+        ['Assigned Account #', data.linkedAccountNumber || 'Unassigned'],
+        ['Operational Status', (data.status || 'active').toUpperCase()],
+        ['Last Odometer Dial', formatOdometerReading(data.lastReadingValue ?? 0)],
+        ['Remarks', data.remarks || '-'],
+      ];
+    }
+    if (type === 'audit') {
+      return [
+        ['Timestamp', data.timestamp ? new Date(data.timestamp).toLocaleString() : 'N/A'],
+        ['User Operator', data.userName || 'System'],
+        ['Role', data.userRole || 'Admin'],
+        ['Action Code', data.action || 'EVENT'],
+        ['Host IP', data.ipAddress || '127.0.0.1'],
+        ['Operation Details', data.details || '-'],
+      ];
+    }
+    const assessment = getReadingTotalAssessment(data, data.classification === 'Commercial' ? 'Commercial' : 'Residential');
+    return [
+      ['Record ID', data.id || 'N/A'],
+      ['Account Number', data.accountNumber || 'N/A'],
+      ['Consumer Name', data.consumerName || 'N/A'],
+      ['Meter Tag Number', data.meterNumber || 'N/A'],
+      ['Billing Period', data.billingPeriod || 'Current Period'],
+      ['Odometer Dial', `${formatOdometerReading(data.previousReading)} -> ${formatOdometerReading(data.currentReading)}`],
+      ['Consumption', `${data.consumption ?? 0} m³ (${data.classification || 'Residential'})`],
+      ['Basic Water Charge', `PHP ${assessment.basicCharge.toFixed(2)}`],
+      ['2% Franchise Tax', `PHP ${assessment.franchiseTax.toFixed(2)}`],
+      ['Total Assessed Amount', `PHP ${calculateCostOf(data, data.classification).toFixed(2)}`],
+      ['Late Penalty (10% After Due)', `PHP ${assessment.penaltyAmount.toFixed(2)}`],
+      ['Payment / Audit Status', (data.paymentStatus || data.status || 'unpaid').toUpperCase()],
+      ['Official Receipt / Ref #', data.orNumber || data.transactionId || data.paymentReference || '-'],
+      ['Date Recorded', data.paymentDate || data.readingDate || 'N/A'],
+      ['Notes', data.notes || '-'],
+    ];
+  };
+
+  // Official PDF Export Handler (Current Tab / All 6 Archive Modules / Single Record Extract)
+  const handleDownloadArchivePdf = async (
+    scope: 'current_tab' | 'all_tabs' | 'single',
+    singleRecord?: { type: 'consumer' | 'meter' | 'reading' | 'bill' | 'payment' | 'audit'; data: any }
+  ) => {
+    setIsExportingPdf(true);
+    try {
+      const isPortrait = scope === 'single';
+      const doc = new jsPDF({
+        orientation: isPortrait ? 'portrait' : 'landscape',
+        unit: 'mm',
+        format: 'a4',
+      });
+
+      const pageWidth = isPortrait ? 210 : 297;
+      const pageHeight = isPortrait ? 297 : 210;
+      const pageMargin = 12;
+
+      const [twdLogoData, phLogoData] = await Promise.all([
+        loadImageAsPngDataUrl(ARCHIVE_LOGO_URL, ARCHIVE_FALLBACK_LOGO_URL, 3500),
+        loadImageAsPngDataUrl(ARCHIVE_PH_SEAL_URL, undefined, 3500),
+      ]);
+
+      const renderArchiveHeader = (docTitle: string, subTitle: string) => {
+        if (twdLogoData) {
+          try {
+            doc.addImage(twdLogoData, 'PNG', pageMargin, 6, 17, 17);
+          } catch {}
+        }
+        if (phLogoData) {
+          try {
+            doc.addImage(phLogoData, 'PNG', pageWidth - pageMargin - 17, 6, 17, 17);
+          } catch {}
+        }
+
+        doc.setTextColor(15, 23, 42);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(8.5);
+        doc.text('REPUBLIC OF THE PHILIPPINES', pageWidth / 2, 9.5, { align: 'center' });
+        doc.setFontSize(13);
+        doc.text('TAGOLOAN WATER DISTRICT', pageWidth / 2, 14.8, { align: 'center' });
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(7.5);
+        doc.setTextColor(71, 85, 105);
+        doc.text('Poblacion, Tagoloan, Misamis Oriental 9001  |  Tel: (088) 890-4946', pageWidth / 2, 19, { align: 'center' });
+
+        doc.setDrawColor(15, 23, 42);
+        doc.setLineWidth(0.45);
+        doc.line(pageMargin, 24.5, pageWidth - pageMargin, 24.5);
+        doc.setLineWidth(0.15);
+        doc.line(pageMargin, 25.5, pageWidth - pageMargin, 25.5);
+
+        doc.setTextColor(15, 23, 42);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(10.5);
+        doc.text(docTitle, pageWidth / 2, 31, { align: 'center' });
+
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(7.5);
+        doc.setTextColor(71, 85, 105);
+        doc.text(subTitle, pageWidth / 2, 35.5, { align: 'center' });
+      };
+
+      const generatedAt = new Date().toLocaleString();
+      const filterDesc = searchQuery ? `Filter: "${searchQuery}"` : 'Complete Active Scope';
+
+      if (scope === 'single' && singleRecord) {
+        renderArchiveHeader(
+          `OFFICIAL RECORD EXTRACT - ${singleRecord.type.toUpperCase()}`,
+          `Generated: ${generatedAt}  |  Tagoloan Water District Central Archive`
+        );
+        const rows = buildSingleRecordPdfRows(singleRecord);
+        autoTable(doc, {
+          head: [['ARCHIVE FIELD', 'RECORDED OFFICIAL VALUE']],
+          body: rows,
+          startY: 41,
+          theme: 'grid',
+          styles: { overflow: 'linebreak', valign: 'middle' },
+          headStyles: {
+            fillColor: [15, 23, 42],
+            textColor: [255, 255, 255],
+            fontStyle: 'bold',
+            fontSize: 8.5,
+            cellPadding: 2.6,
+          },
+          bodyStyles: {
+            fontSize: 8.5,
+            textColor: [15, 23, 42],
+            cellPadding: 2.5,
+          },
+          columnStyles: {
+            0: { fontStyle: 'bold', cellWidth: 58, fillColor: [241, 245, 249] },
+          },
+          margin: { left: pageMargin, right: pageMargin, bottom: 24 },
+        });
+      } else {
+        const modulesToExport =
+          scope === 'all_tabs'
+            ? ALL_ARCHIVE_MODULES
+            : ALL_ARCHIVE_MODULES.filter((m) => m.key === recordsTab);
+
+        modulesToExport.forEach((mod, idx) => {
+          if (idx > 0) doc.addPage();
+          const heading =
+            scope === 'all_tabs'
+              ? `ARCHIVE MODULE ${idx + 1} OF ${modulesToExport.length} - ${mod.title}`
+              : mod.title;
+          renderArchiveHeader(heading, `Generated: ${generatedAt}  |  ${filterDesc}  |  ${mod.subtitle}`);
+
+          const { head, body } = buildArchivePdfTable(mod.key);
+          const colCount = head[0]?.length || 6;
+          autoTable(doc, {
+            head,
+            body,
+            startY: 41,
+            theme: 'grid',
+            tableWidth: 'auto',
+            styles: { overflow: 'linebreak', valign: 'middle' },
+            headStyles: {
+              fillColor: [15, 23, 42],
+              textColor: [255, 255, 255],
+              fontStyle: 'bold',
+              fontSize: colCount >= 8 ? 6.8 : 7.5,
+              cellPadding: 2,
+            },
+            bodyStyles: {
+              fontSize: colCount >= 8 ? 6.6 : 7.2,
+              textColor: [30, 41, 59],
+              cellPadding: 1.8,
+            },
+            alternateRowStyles: {
+              fillColor: [248, 250, 252],
+            },
+            margin: { left: pageMargin, right: pageMargin, bottom: 22 },
+          });
+        });
+      }
+
+      // Official Certification & Signatories (Only General Manager is pre-filled; others blank for fill-in)
+      const finalY = (doc as any).lastAutoTable?.finalY || 140;
+      let sigY = finalY + 14;
+      const maxSigY = pageHeight - 36;
+      if (sigY > maxSigY) {
+        doc.addPage();
+        sigY = 26;
+      }
+
+      const usableW = pageWidth - pageMargin * 2;
+      const colGap = isPortrait ? 8 : 14;
+      const colW = (usableW - colGap * 2) / 3;
+      const x1 = pageMargin;
+      const x2 = pageMargin + colW + colGap;
+      const x3 = pageMargin + (colW + colGap) * 2;
+
+      doc.setDrawColor(51, 65, 85);
+      doc.setLineWidth(0.3);
+
+      // Column 1: Blank fill-in
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.2);
+      doc.setTextColor(30, 41, 59);
+      doc.text('PREPARED & VERIFIED BY:', x1, sigY);
+      doc.line(x1, sigY + 13, x1 + colW, sigY + 13);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(6.5);
+      doc.setTextColor(100, 116, 139);
+      doc.text('Signature over Printed Name', x1, sigY + 17);
+
+      // Column 2: Blank fill-in
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.2);
+      doc.setTextColor(30, 41, 59);
+      doc.text('REVIEWED BY:', x2, sigY);
+      doc.line(x2, sigY + 13, x2 + colW, sigY + 13);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(6.5);
+      doc.setTextColor(100, 116, 139);
+      doc.text('Signature over Printed Name', x2, sigY + 17);
+
+      // Column 3: Official General Manager
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.2);
+      doc.setTextColor(30, 41, 59);
+      doc.text('CERTIFIED CORRECT & APPROVED BY:', x3, sigY);
+      doc.line(x3, sigY + 13, x3 + colW, sigY + 13);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8.2);
+      doc.setTextColor(15, 23, 42);
+      doc.text(OFFICIAL_GENERAL_MANAGER_NAME, x3, sigY + 17.2);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(6.6);
+      doc.setTextColor(71, 85, 105);
+      doc.text(`${OFFICIAL_GENERAL_MANAGER_TITLE}, Tagoloan Water District`, x3, sigY + 20.8);
+
+      // Page footers across all pages
+      const totalPages = (doc as any).internal.getNumberOfPages();
+      for (let i = 1; i <= totalPages; i++) {
+        doc.setPage(i);
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(6.5);
+        doc.setTextColor(148, 163, 184);
+        doc.text(
+          `Tagoloan Water District Central Archive | Republic of the Philippines | Page ${i} of ${totalPages}`,
+          pageMargin,
+          pageHeight - 6
+        );
+        doc.text(
+          'OFFICIAL ARCHIVE RECORD COPY',
+          pageWidth - pageMargin,
+          pageHeight - 6,
+          { align: 'right' }
+        );
+      }
+
+      const dateTag = new Date().toISOString().split('T')[0];
+      const fileName =
+        scope === 'single' && singleRecord
+          ? `TWD_Record_${singleRecord.type.toUpperCase()}_${dateTag}.pdf`
+          : scope === 'all_tabs'
+          ? `TWD_All_Archive_Records_${dateTag}.pdf`
+          : `TWD_${recordsTab.toUpperCase()}_Archive_${dateTag}.pdf`;
+
+      doc.save(fileName);
+      toast.success('Archive PDF Downloaded', `${fileName} has been generated and saved.`);
+    } catch (err) {
+      console.error('Error generating archive PDF:', err);
+      toast.error('PDF Export Failed', 'Unable to generate the archive PDF. Please try again.');
+    } finally {
+      setIsExportingPdf(false);
+    }
+  };
+
   return (
     <div className="space-y-6" id="records-archive-view">
       {/* 1. ARCHIVE CONTEXT STATS BAR */}
@@ -487,6 +885,17 @@ export const RecordsArchiveView: React.FC<RecordsArchiveViewProps> = ({
           >
             <Layers className="h-3.5 w-3.5 text-white" />
             <span>Print All Records</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleDownloadArchivePdf('current_tab')}
+            disabled={isExportingPdf}
+            className="px-3.5 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs uppercase tracking-wider rounded-xl transition flex items-center space-x-1.5 cursor-pointer shadow-md whitespace-nowrap shrink-0 disabled:opacity-50"
+            title={`Download official PDF of all ${activeFilteredCount} filtered records in the current tab`}
+          >
+            <FileDown className="h-3.5 w-3.5 text-white" />
+            <span>{isExportingPdf ? 'Generating PDF...' : 'Download PDF'}</span>
           </button>
 
           <button
@@ -1204,7 +1613,7 @@ export const RecordsArchiveView: React.FC<RecordsArchiveViewProps> = ({
                     </div>
                     <div>
                       <span className="text-[11px] font-semibold text-slate-400 block">
-                        Consumption ({data.classification || 'Residential'} @ ₱{getEffectiveRatePerM3(data.classification === 'Commercial' ? 'Commercial' : 'Residential').toFixed(2)}/m³)
+                        Consumption ({data.classification || 'Residential'} · LWUA Progressive)
                       </span>
                       <span className="text-[13.5px] font-mono tabular-nums font-bold text-sky-400 mt-0.5 block">{data.consumption} m³</span>
                     </div>
@@ -1290,6 +1699,14 @@ export const RecordsArchiveView: React.FC<RecordsArchiveViewProps> = ({
               </ModalBody>
 
               <ModalFooter>
+                <ModalButton
+                  variant="primary"
+                  disabled={isExportingPdf}
+                  onClick={() => handleDownloadArchivePdf('single', selectedArchiveRecord)}
+                >
+                  <FileDown className="h-3.5 w-3.5" />
+                  <span>{isExportingPdf ? 'Generating PDF...' : 'Download PDF'}</span>
+                </ModalButton>
                 <ModalButton
                   variant="success"
                   onClick={() => {
@@ -1414,7 +1831,17 @@ export const RecordsArchiveView: React.FC<RecordsArchiveViewProps> = ({
 
                 <button
                   type="button"
-                  onClick={() => window.print()}
+                  onClick={() =>
+                    printOfficialReportElement('official-print-document', {
+                      orientation: archivePrintState.scope === 'single' ? 'portrait' : 'landscape',
+                      title:
+                        archivePrintState.scope === 'single'
+                          ? `Tagoloan Water District - Official Record Extract (${archivePrintState.singleRecord?.type || 'Record'})`
+                          : archivePrintState.scope === 'all_tabs'
+                          ? 'Tagoloan Water District - Complete Central Archive Compendium'
+                          : `Tagoloan Water District - ${ALL_ARCHIVE_MODULES.find(m => m.key === recordsTab)?.title || 'Archive'}`,
+                    })
+                  }
                   className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs uppercase rounded-xl flex items-center space-x-1.5 shadow-md cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <Printer className="h-4 w-4" />
@@ -1424,6 +1851,26 @@ export const RecordsArchiveView: React.FC<RecordsArchiveViewProps> = ({
                       : archivePrintState.scope === 'single'
                       ? 'Print Record'
                       : 'Print Current Tab'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={isExportingPdf}
+                  onClick={() =>
+                    handleDownloadArchivePdf(archivePrintState.scope, archivePrintState.singleRecord)
+                  }
+                  className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-100 font-bold text-xs uppercase rounded-xl border border-slate-700 flex items-center space-x-1.5 shadow-sm cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
+                >
+                  <FileDown className="h-4 w-4 text-sky-400" />
+                  <span>
+                    {isExportingPdf
+                      ? 'Generating PDF...'
+                      : archivePrintState.scope === 'all_tabs'
+                      ? 'Download All (PDF)'
+                      : archivePrintState.scope === 'single'
+                      ? 'Download PDF'
+                      : 'Download Tab (PDF)'}
                   </span>
                 </button>
 
@@ -1822,20 +2269,17 @@ export const RecordsArchiveView: React.FC<RecordsArchiveViewProps> = ({
                 )}
 
                 {/* Certification Footer */}
-                <div className={`print-avoid-break grid grid-cols-3 gap-6 pt-6 border-t-2 text-xs ${
+                <div className={`print-avoid-break grid grid-cols-3 gap-8 pt-6 border-t-2 text-xs ${
                   archivePrintTheme === 'dark' ? 'border-slate-700' : 'border-slate-900'
                 }`}>
                   <div className="space-y-4">
                     <span className={`font-bold block ${archivePrintTheme === 'dark' ? 'text-slate-300' : 'text-slate-700'}`}>
-                      PREPARED & VERIFIED BY:
+                      PREPARED &amp; VERIFIED BY:
                     </span>
-                    <div className={`border-b pt-6 ${archivePrintTheme === 'dark' ? 'border-slate-700' : 'border-slate-900'}`}></div>
+                    <div className={`border-b pt-8 ${archivePrintTheme === 'dark' ? 'border-slate-600' : 'border-slate-900'}`}></div>
                     <div>
-                      <span className={`font-black block ${archivePrintTheme === 'dark' ? 'text-white' : 'text-slate-900'}`}>
-                        CENTRAL RECORDS OFFICER
-                      </span>
-                      <span className={`text-[10px] ${archivePrintTheme === 'dark' ? 'text-slate-400' : 'text-slate-600'}`}>
-                        Records & Archive Section
+                      <span className={`text-[10px] block ${archivePrintTheme === 'dark' ? 'text-slate-400' : 'text-slate-600'}`}>
+                        Signature over Printed Name
                       </span>
                     </div>
                   </div>
@@ -1843,27 +2287,24 @@ export const RecordsArchiveView: React.FC<RecordsArchiveViewProps> = ({
                     <span className={`font-bold block ${archivePrintTheme === 'dark' ? 'text-slate-300' : 'text-slate-700'}`}>
                       REVIEWED BY:
                     </span>
-                    <div className={`border-b pt-6 ${archivePrintTheme === 'dark' ? 'border-slate-700' : 'border-slate-900'}`}></div>
+                    <div className={`border-b pt-8 ${archivePrintTheme === 'dark' ? 'border-slate-600' : 'border-slate-900'}`}></div>
                     <div>
-                      <span className={`font-black block ${archivePrintTheme === 'dark' ? 'text-white' : 'text-slate-900'}`}>
-                        COMMERCIAL DIVISION HEAD
-                      </span>
-                      <span className={`text-[10px] ${archivePrintTheme === 'dark' ? 'text-slate-400' : 'text-slate-600'}`}>
-                        Tagoloan Water District
+                      <span className={`text-[10px] block ${archivePrintTheme === 'dark' ? 'text-slate-400' : 'text-slate-600'}`}>
+                        Signature over Printed Name
                       </span>
                     </div>
                   </div>
                   <div className="space-y-4">
                     <span className={`font-bold block ${archivePrintTheme === 'dark' ? 'text-slate-300' : 'text-slate-700'}`}>
-                      CERTIFIED OFFICIAL COPY:
+                      CERTIFIED CORRECT &amp; APPROVED BY:
                     </span>
-                    <div className={`border-b pt-6 ${archivePrintTheme === 'dark' ? 'border-slate-700' : 'border-slate-900'}`}></div>
+                    <div className={`border-b pt-8 ${archivePrintTheme === 'dark' ? 'border-slate-600' : 'border-slate-900'}`}></div>
                     <div>
-                      <span className={`font-black block ${archivePrintTheme === 'dark' ? 'text-white' : 'text-slate-900'}`}>
-                        GENERAL MANAGER
+                      <span className={`font-black block tracking-tight ${archivePrintTheme === 'dark' ? 'text-white' : 'text-slate-950'}`}>
+                        {OFFICIAL_GENERAL_MANAGER_NAME}
                       </span>
-                      <span className={`text-[10px] ${archivePrintTheme === 'dark' ? 'text-slate-400' : 'text-slate-600'}`}>
-                        Tagoloan Water District
+                      <span className={`text-[10px] block ${archivePrintTheme === 'dark' ? 'text-slate-400' : 'text-slate-600'}`}>
+                        {OFFICIAL_GENERAL_MANAGER_TITLE}, Tagoloan Water District
                       </span>
                     </div>
                   </div>

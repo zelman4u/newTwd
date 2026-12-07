@@ -193,7 +193,9 @@ export async function downloadWaterBillingNoticePdf(params: {
       body: [
         [
           'Basic Water Charge',
-          `Volumetric consumption (${consumption} m³ @ PHP ${assessment.ratePerM3.toFixed(2)}/m³)`,
+          consumption <= 10
+            ? `LWUA Minimum Charge (0–10 m³ flat · ${consumption} m³ used)`
+            : `LWUA Minimum (0–10 m³) + ${consumption - 10} m³ progressive excess (${consumption} m³ total)`,
           `PHP ${assessment.basicCharge.toFixed(2)}`
         ],
         [
@@ -884,3 +886,399 @@ export function printCleanElement(elementId: string): void {
     try { window.print(); } catch {}
   }
 }
+
+/**
+ * Canonical official signatory constants for Tagoloan Water District.
+ * Only the General Manager carries a pre-filled name; all other signatory
+ * fields are intentionally left blank for manual fill-in.
+ */
+export const OFFICIAL_GENERAL_MANAGER_NAME = 'JOSE S. FACTURA, JR.';
+export const OFFICIAL_GENERAL_MANAGER_TITLE = 'General Manager';
+
+/**
+ * Safely loads a remote logo URL as a PNG Data URL suitable for jsPDF.addImage(..., 'PNG', ...).
+ * Always rasterizes via canvas (so SVG/WebP/JPEG work reliably) and enforces a short timeout
+ * so PDF generation never hangs when an external asset is blocked or slow.
+ */
+export async function loadImageAsPngDataUrl(
+  url: string,
+  fallbackUrl?: string,
+  timeoutMs = 3500
+): Promise<string | null> {
+  const tryLoad = (targetUrl: string): Promise<string | null> =>
+    new Promise((resolve) => {
+      let settled = false;
+      const done = (val: string | null) => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolve(val);
+        }
+      };
+
+      const timer = setTimeout(() => done(null), timeoutMs);
+
+      const rasterizeImg = (src: string, revokeAfter?: string) => {
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onload = () => {
+          try {
+            const canvas = document.createElement('canvas');
+            const w = img.naturalWidth || 240;
+            const h = img.naturalHeight || 240;
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            if (ctx) {
+              ctx.drawImage(img, 0, 0, w, h);
+              const pngData = canvas.toDataURL('image/png');
+              if (revokeAfter) URL.revokeObjectURL(revokeAfter);
+              done(pngData);
+              return;
+            }
+          } catch {
+            // Tainted canvas
+          }
+          if (revokeAfter) URL.revokeObjectURL(revokeAfter);
+          done(null);
+        };
+        img.onerror = () => {
+          if (revokeAfter) URL.revokeObjectURL(revokeAfter);
+          done(null);
+        };
+        img.src = src;
+      };
+
+      fetch(targetUrl, { mode: 'cors', signal: AbortSignal.timeout(timeoutMs) })
+        .then((res) => (res.ok ? res.blob() : null))
+        .then((blob) => {
+          if (blob && blob.size > 0) {
+            const objUrl = URL.createObjectURL(blob);
+            rasterizeImg(objUrl, objUrl);
+          } else {
+            rasterizeImg(targetUrl);
+          }
+        })
+        .catch(() => {
+          rasterizeImg(targetUrl);
+        });
+    });
+
+  const primary = await tryLoad(url);
+  if (primary) return primary;
+  if (fallbackUrl && fallbackUrl !== url) {
+    return tryLoad(fallbackUrl);
+  }
+  return null;
+}
+
+/**
+ * Cleanly prints multi-page official reports, archive tables, and notices using an isolated
+ * hidden iframe so modal `overflow: hidden` wrappers never clip page 2+ and dark-mode UI classes
+ * never bleed onto white paper.
+ */
+export function printOfficialReportElement(
+  elementId: string,
+  options?: {
+    title?: string;
+    orientation?: 'landscape' | 'portrait';
+  }
+): boolean {
+  const targetEl = document.getElementById(elementId);
+  if (!targetEl) {
+    try {
+      window.print();
+    } catch {}
+    return false;
+  }
+
+  const orientation = options?.orientation || 'landscape';
+  const docTitle = options?.title || 'Tagoloan Water District - Official Document';
+
+  try {
+    const iframe = document.createElement('iframe');
+    iframe.style.position = 'fixed';
+    iframe.style.right = '0';
+    iframe.style.bottom = '0';
+    iframe.style.width = '0';
+    iframe.style.height = '0';
+    iframe.style.border = '0';
+    iframe.style.visibility = 'hidden';
+    iframe.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(iframe);
+
+    const doc = iframe.contentWindow?.document;
+    if (!doc) {
+      if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+      try {
+        window.print();
+      } catch {}
+      return false;
+    }
+
+    const styleTags = Array.from(document.querySelectorAll('link[rel="stylesheet"], style'))
+      .map((node) => node.outerHTML)
+      .join('\n');
+
+    const safeTitle = docTitle.replace(/[<>]/g, '');
+
+    doc.open();
+    doc.write(`
+      <!DOCTYPE html>
+      <html lang="en">
+        <head>
+          <meta charset="utf-8" />
+          <title>${safeTitle}</title>
+          ${styleTags}
+          <style>
+            @page {
+              size: A4 ${orientation};
+              margin: 10mm 10mm 12mm 10mm;
+            }
+            *, *::before, *::after {
+              box-sizing: border-box !important;
+              -webkit-print-color-adjust: exact !important;
+              print-color-adjust: exact !important;
+            }
+            html, body {
+              background: #ffffff !important;
+              color: #0f172a !important;
+              margin: 0 !important;
+              padding: 0 !important;
+              width: 100% !important;
+              height: auto !important;
+              overflow: visible !important;
+              font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif !important;
+              font-size: 9pt !important;
+              line-height: 1.35 !important;
+            }
+            .no-print, button, .print\\:hidden {
+              display: none !important;
+            }
+            #${elementId} {
+              position: static !important;
+              width: 100% !important;
+              max-width: 100% !important;
+              min-width: 0 !important;
+              margin: 0 !important;
+              padding: 0 !important;
+              border: none !important;
+              box-shadow: none !important;
+              border-radius: 0 !important;
+              background: #ffffff !important;
+              color: #0f172a !important;
+              overflow: visible !important;
+            }
+            #${elementId} .overflow-x-auto,
+            #${elementId} .overflow-y-auto,
+            #${elementId} .overflow-hidden {
+              overflow: visible !important;
+              max-height: none !important;
+            }
+
+            /* Force crisp paper typography & borders regardless of preview theme */
+            #${elementId} .bg-slate-950,
+            #${elementId} .bg-slate-900,
+            #${elementId} .bg-slate-950\\/50,
+            #${elementId} .bg-slate-950\\/75,
+            #${elementId} .bg-slate-900\\/80,
+            #${elementId} .bg-slate-800 {
+              background-color: #ffffff !important;
+              color: #0f172a !important;
+            }
+            #${elementId} .bg-slate-50,
+            #${elementId} .bg-slate-100 {
+              background-color: #f8fafc !important;
+              color: #0f172a !important;
+            }
+            #${elementId} .bg-slate-200 {
+              background-color: #e2e8f0 !important;
+              color: #0f172a !important;
+            }
+            #${elementId} .bg-emerald-950,
+            #${elementId} .bg-emerald-950\\/30,
+            #${elementId} .bg-emerald-950\\/60,
+            #${elementId} .bg-emerald-100 {
+              background-color: #ecfdf5 !important;
+              color: #065f46 !important;
+              border-color: #059669 !important;
+            }
+            #${elementId} .bg-amber-950,
+            #${elementId} .bg-amber-950\\/30,
+            #${elementId} .bg-amber-100 {
+              background-color: #fffbeb !important;
+              color: #92400e !important;
+              border-color: #d97706 !important;
+            }
+            #${elementId} .bg-rose-950,
+            #${elementId} .bg-rose-950\\/30,
+            #${elementId} .bg-rose-100 {
+              background-color: #fff1f2 !important;
+              color: #9f1239 !important;
+              border-color: #e11d48 !important;
+            }
+            #${elementId} .bg-blue-950,
+            #${elementId} .bg-blue-950\\/30,
+            #${elementId} .bg-sky-950 {
+              background-color: #eff6ff !important;
+              color: #1e3a8a !important;
+              border-color: #2563eb !important;
+            }
+            #${elementId} .text-white,
+            #${elementId} .text-slate-100,
+            #${elementId} .text-slate-200 {
+              color: #0f172a !important;
+            }
+            #${elementId} .text-slate-300,
+            #${elementId} .text-slate-400 {
+              color: #334155 !important;
+            }
+            #${elementId} .text-slate-500,
+            #${elementId} .text-slate-600 {
+              color: #475569 !important;
+            }
+            #${elementId} .text-blue-400,
+            #${elementId} .text-sky-400,
+            #${elementId} .text-sky-300 {
+              color: #1d4ed8 !important;
+            }
+            #${elementId} .text-emerald-400,
+            #${elementId} .text-emerald-300 {
+              color: #047857 !important;
+            }
+            #${elementId} .text-amber-400,
+            #${elementId} .text-amber-300 {
+              color: #b45309 !important;
+            }
+            #${elementId} .text-rose-400,
+            #${elementId} .text-rose-300 {
+              color: #be123c !important;
+            }
+            #${elementId} .border-slate-700,
+            #${elementId} .border-slate-800,
+            #${elementId} .border-slate-600 {
+              border-color: #475569 !important;
+            }
+            #${elementId} .border-slate-900 {
+              border-color: #0f172a !important;
+            }
+
+            /* Tables: full width, repeating headers, no truncation */
+            #${elementId} table {
+              width: 100% !important;
+              min-width: 0 !important;
+              table-layout: auto !important;
+              border-collapse: collapse !important;
+              margin-bottom: 10px !important;
+              page-break-inside: auto !important;
+              font-size: 8pt !important;
+            }
+            #${elementId} thead {
+              display: table-header-group !important;
+            }
+            #${elementId} tfoot {
+              display: table-row-group !important;
+            }
+            #${elementId} tr {
+              page-break-inside: avoid !important;
+              break-inside: avoid !important;
+            }
+            #${elementId} th,
+            #${elementId} td {
+              border: 1px solid #475569 !important;
+              padding: 4px 5px !important;
+              color: #0f172a !important;
+              white-space: normal !important;
+              overflow: visible !important;
+              text-overflow: clip !important;
+              word-break: break-word !important;
+            }
+            #${elementId} thead th {
+              background-color: #e2e8f0 !important;
+              color: #0f172a !important;
+              font-weight: 800 !important;
+              text-transform: uppercase !important;
+            }
+            #${elementId} tfoot td {
+              background-color: #cbd5e1 !important;
+              color: #0f172a !important;
+              font-weight: 800 !important;
+            }
+            #${elementId} .truncate {
+              overflow: visible !important;
+              text-overflow: clip !important;
+              white-space: normal !important;
+            }
+            #${elementId} .print-break-before {
+              page-break-before: always !important;
+              break-before: page !important;
+              margin-top: 0 !important;
+              padding-top: 0 !important;
+              border-top: none !important;
+            }
+            #${elementId} .print-avoid-break {
+              page-break-inside: avoid !important;
+              break-inside: avoid !important;
+            }
+          </style>
+        </head>
+        <body>
+          ${targetEl.outerHTML}
+        </body>
+      </html>
+    `);
+    doc.close();
+
+    // Wait briefly for images & styles in the isolated iframe to settle before invoking print
+    const triggerPrint = () => {
+      try {
+        iframe.contentWindow?.focus();
+        iframe.contentWindow?.print();
+      } catch {
+        try {
+          window.print();
+        } catch {}
+      } finally {
+        setTimeout(() => {
+          if (iframe.parentNode) {
+            iframe.parentNode.removeChild(iframe);
+          }
+        }, 2000);
+      }
+    };
+
+    const imgs = Array.from(doc.querySelectorAll('img'));
+    if (imgs.length === 0) {
+      setTimeout(triggerPrint, 250);
+    } else {
+      let printed = false;
+      const safePrint = () => {
+        if (!printed) {
+          printed = true;
+          setTimeout(triggerPrint, 180);
+        }
+      };
+      const imgPromises = imgs.map(
+        (img) =>
+          img.complete
+            ? Promise.resolve()
+            : new Promise<void>((res) => {
+                img.onload = () => res();
+                img.onerror = () => res();
+              })
+      );
+      Promise.race([
+        Promise.all(imgPromises),
+        new Promise<void>((res) => setTimeout(res, 1500)),
+      ]).then(safePrint);
+    }
+
+    return true;
+  } catch {
+    try {
+      window.print();
+    } catch {}
+    return false;
+  }
+}
+

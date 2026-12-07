@@ -73,11 +73,47 @@ function getGeminiAI(): GoogleGenAI | null {
   return genAIClient;
 }
 
-// High-accuracy Optical Character Recognition for authentic Form 51 receipts without guessing
+// High-accuracy Optical Character Recognition for authentic Form 51 receipts (lazy-loaded with idle cleanup)
 let sharedWorkerPromise: Promise<any> | null = null;
 let ocrQueue: Promise<any> = Promise.resolve();
+let ocrIdleTimer: ReturnType<typeof setTimeout> | null = null;
+const OCR_WORKER_IDLE_MS = 5 * 60_000;
+
+function terminateSharedOcrWorker(): void {
+  if (ocrIdleTimer) {
+    clearTimeout(ocrIdleTimer);
+    ocrIdleTimer = null;
+  }
+  const current = sharedWorkerPromise;
+  sharedWorkerPromise = null;
+  if (current) {
+    current
+      .then((worker) => {
+        if (worker && typeof worker.terminate === "function") {
+          return worker.terminate();
+        }
+      })
+      .catch(() => {});
+  }
+}
+
+function scheduleOcrWorkerCleanup(): void {
+  if (ocrIdleTimer) {
+    clearTimeout(ocrIdleTimer);
+  }
+  ocrIdleTimer = setTimeout(() => {
+    terminateSharedOcrWorker();
+  }, OCR_WORKER_IDLE_MS);
+  if (typeof ocrIdleTimer.unref === "function") {
+    ocrIdleTimer.unref();
+  }
+}
 
 function getSharedWorker(): Promise<any> {
+  if (ocrIdleTimer) {
+    clearTimeout(ocrIdleTimer);
+    ocrIdleTimer = null;
+  }
   if (!sharedWorkerPromise) {
     sharedWorkerPromise = createWorker('eng').catch((err) => {
       console.warn("[Tesseract Init Warning]:", err?.message);
@@ -88,21 +124,22 @@ function getSharedWorker(): Promise<any> {
   return sharedWorkerPromise;
 }
 
-// Warm up Tesseract worker in background on boot
-getSharedWorker().catch(() => {});
-
 async function recognizeReceiptBuffer(imageBuffer: Buffer): Promise<string> {
   const task = async () => {
-    const worker = await getSharedWorker();
-    const ocrPromise = worker.recognize(imageBuffer).then((r: any) => r?.data?.text || "");
-    const timeoutPromise = new Promise<string>((_, reject) => 
-      setTimeout(() => reject(new Error("OCR timeout after 15s")), 15000)
-    );
-    return Promise.race([ocrPromise, timeoutPromise]);
+    try {
+      const worker = await getSharedWorker();
+      const ocrPromise = worker.recognize(imageBuffer).then((r: any) => r?.data?.text || "");
+      const timeoutPromise = new Promise<string>((_, reject) => 
+        setTimeout(() => reject(new Error("OCR timeout after 15s")), 15000)
+      );
+      return await Promise.race([ocrPromise, timeoutPromise]);
+    } finally {
+      scheduleOcrWorkerCleanup();
+    }
   };
 
   const currentTask = ocrQueue.then(task, task);
-  ocrQueue = currentTask;
+  ocrQueue = currentTask.catch(() => {});
   return currentTask;
 }
 
@@ -373,18 +410,31 @@ function isMeterDeletedServer(meterNumber?: string | null): boolean {
   return Boolean(clean && deletedServerMeterNumbers.has(clean));
 }
 
+// Philippine Standard Time (Asia/Manila, UTC+8) end-of-day parser so cloud UTC servers match local midnight
+const PHT_OFFSET_MS = 8 * 60 * 60 * 1000;
+
 function parseLocalDateEndOfDayMsServer(value?: string | null): number {
   if (!value) return 0;
   const trimmed = String(value).trim();
   if (!trimmed) return 0;
   const isoMatch = /^(\d{4})-(\d{2})-(\d{2})/.exec(trimmed);
   if (isoMatch) {
-    const d = new Date(Number(isoMatch[1]), Number(isoMatch[2]) - 1, Number(isoMatch[3]), 23, 59, 59, 999);
-    return Number.isNaN(d.getTime()) ? 0 : d.getTime();
+    // 23:59:59.999 PHT (UTC+8) == 15:59:59.999 UTC on the same calendar date
+    const utcMs = Date.UTC(Number(isoMatch[1]), Number(isoMatch[2]) - 1, Number(isoMatch[3]), 15, 59, 59, 999);
+    return Number.isNaN(utcMs) ? 0 : utcMs;
   }
-  const d = new Date(trimmed);
-  if (Number.isNaN(d.getTime())) return 0;
-  return new Date(d.getFullYear(), d.getMonth(), d.getDate(), 23, 59, 59, 999).getTime();
+  const parsed = new Date(trimmed);
+  if (Number.isNaN(parsed.getTime())) return 0;
+  const phtShifted = new Date(parsed.getTime() + PHT_OFFSET_MS);
+  return Date.UTC(
+    phtShifted.getUTCFullYear(),
+    phtShifted.getUTCMonth(),
+    phtShifted.getUTCDate(),
+    15,
+    59,
+    59,
+    999
+  );
 }
 
 function isConsumerExtensionActiveServer(
@@ -4621,31 +4671,34 @@ function isIssuedBillServer(bill: any): boolean {
   );
 }
 
+const OFFICIAL_SERVER_TARIFF_SCHEMA = "twd_lwua_min_v3";
+
 const DEFAULT_SERVER_TARIFF_CONFIG = {
-  baselineSchema: "twd_per_m3_v2",
-  version: 2,
+  baselineSchema: OFFICIAL_SERVER_TARIFF_SCHEMA,
+  version: 3,
   updatedAt: "2026-11-10T00:00:00.000Z",
   updatedBy: "Tagoloan Water District Board",
   effectiveDate: "November 10, 2026",
   resolutionNumber: "TWD-BR-2026-72",
   memoNotes:
-    "Official Tagoloan Water District Approved Tariff Schedule under Board Resolution TWD-BR-2026-72: Residential ₱16.00/m³, Commercial ₱25.00/m³, 2% Franchise Tax, and 10% Late Payment Penalty.",
+    "Official Tagoloan Water District LWUA Progressive Tariff Schedule under Board Resolution TWD-BR-2026-72: Residential ₱150.00 minimum (0–10 m³) + ₱16.00/₱17.50/₱19.50/₱22.00/₱25.00 per excess m³; Commercial ₱300.00 minimum (0–10 m³) + ₱32.00/₱35.00/₱39.00/₱44.00/₱50.00 per excess m³; 2% Franchise Tax and 10% Late Payment Penalty.",
   residential: {
     ratePerM3: 16.0,
-    baseMinCharge: 16.0,
+    baseMinCharge: 150.0,
     tier1_rate: 16.0,
-    tier2_rate: 16.0,
-    tier3_rate: 16.0,
-    tier4_rate: 16.0,
+    tier2_rate: 17.5,
+    tier3_rate: 19.5,
+    tier4_rate: 22.0,
+    tier5_rate: 25.0,
   },
   commercial: {
-    ratePerM3: 25.0,
-    baseMinCharge: 25.0,
-    tier1_rate: 25.0,
-    tier2_rate: 25.0,
-    tier3_rate: 25.0,
-    tier4_rate: 25.0,
-    tier5_rate: 25.0,
+    ratePerM3: 32.0,
+    baseMinCharge: 300.0,
+    tier1_rate: 32.0,
+    tier2_rate: 35.0,
+    tier3_rate: 39.0,
+    tier4_rate: 44.0,
+    tier5_rate: 50.0,
   },
   franchiseTaxRate: 0.02,
   latePaymentSurchargeRate: 0.10,
@@ -4653,55 +4706,43 @@ const DEFAULT_SERVER_TARIFF_CONFIG = {
 
 function sanitizeServerTariffConfig(config: any): any {
   if (!config || typeof config !== "object") return null;
-  const healNum = (val: any, fallback: number): number => {
+  const healNum = (val: any, fallback: number, maxLimit: number): number => {
     const n = Number(val);
-    return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : fallback;
+    return Number.isFinite(n) && n >= 0 && n <= maxLimit ? Math.round(n * 100) / 100 : fallback;
   };
   const srcRes = config.residential && typeof config.residential === "object" ? config.residential : {};
   const srcComm = config.commercial && typeof config.commercial === "object" ? config.commercial : {};
 
-  let resT1 = healNum(srcRes.tier1_rate, 16.0);
-  let resT2 = healNum(srcRes.tier2_rate, resT1);
-  let resT3 = healNum(srcRes.tier3_rate, resT2);
-  let resT4 = healNum(srcRes.tier4_rate, resT3);
-  let resBase = healNum(srcRes.ratePerM3 ?? srcRes.baseMinCharge, 16.0);
-  if (resT1 >= 100) resT1 = 16.0;
-  if (resT2 >= 100) resT2 = resT1;
-  if (resT3 >= 100) resT3 = resT2;
-  if (resT4 >= 100) resT4 = resT3;
-  if (resBase >= 100) {
-    resBase = resT1 > 0 && resT1 < 100 ? resT1 : 16.0;
-  }
+  const resMin = healNum(srcRes.baseMinCharge, 150.0, 50000);
+  const resT1 = healNum(srcRes.tier1_rate, 16.0, 5000);
+  const resT2 = healNum(srcRes.tier2_rate, 17.5, 5000);
+  const resT3 = healNum(srcRes.tier3_rate, 19.5, 5000);
+  const resT4 = healNum(srcRes.tier4_rate, 22.0, 5000);
+  const resT5 = healNum(srcRes.tier5_rate, 25.0, 5000);
 
-  let commT1 = healNum(srcComm.tier1_rate, 25.0);
-  let commT2 = healNum(srcComm.tier2_rate, commT1);
-  let commT3 = healNum(srcComm.tier3_rate, commT2);
-  let commT4 = healNum(srcComm.tier4_rate, commT3);
-  let commT5 = healNum(srcComm.tier5_rate, commT4);
-  let commBase = healNum(srcComm.ratePerM3 ?? srcComm.baseMinCharge, 25.0);
-  if (commT1 >= 200) commT1 = 25.0;
-  if (commT2 >= 200) commT2 = commT1;
-  if (commT3 >= 200) commT3 = commT2;
-  if (commT4 >= 200) commT4 = commT3;
-  if (commT5 >= 200) commT5 = commT4;
-  if (commBase >= 200) {
-    commBase = commT1 > 0 && commT1 < 200 ? commT1 : 25.0;
-  }
+  const commMin = healNum(srcComm.baseMinCharge, 300.0, 100000);
+  const commT1 = healNum(srcComm.tier1_rate, 32.0, 10000);
+  const commT2 = healNum(srcComm.tier2_rate, 35.0, 10000);
+  const commT3 = healNum(srcComm.tier3_rate, 39.0, 10000);
+  const commT4 = healNum(srcComm.tier4_rate, 44.0, 10000);
+  const commT5 = healNum(srcComm.tier5_rate, 50.0, 10000);
 
   return {
+    ...DEFAULT_SERVER_TARIFF_CONFIG,
     ...config,
-    baselineSchema: "twd_per_m3_v2",
+    baselineSchema: OFFICIAL_SERVER_TARIFF_SCHEMA,
     residential: {
-      ratePerM3: resBase,
-      baseMinCharge: resBase,
+      ratePerM3: resT1,
+      baseMinCharge: resMin,
       tier1_rate: resT1,
       tier2_rate: resT2,
       tier3_rate: resT3,
       tier4_rate: resT4,
+      tier5_rate: resT5,
     },
     commercial: {
-      ratePerM3: commBase,
-      baseMinCharge: commBase,
+      ratePerM3: commT1,
+      baseMinCharge: commMin,
       tier1_rate: commT1,
       tier2_rate: commT2,
       tier3_rate: commT3,
@@ -4722,20 +4763,25 @@ function sanitizeServerTariffConfig(config: any): any {
 function getEffectiveServerTariffRates(
   classification: string = "Residential",
   tariffVersion?: number
-): { ratePerM3: number; franchiseTaxRate: number; latePaymentSurchargeRate: number } {
+): { baseMinCharge: number; ratePerM3: number; franchiseTaxRate: number; latePaymentSurchargeRate: number } {
   const isComm = String(classification || "").toLowerCase().includes("comm");
   const safeCfg = inMemoryTariffConfig ? sanitizeServerTariffConfig(inMemoryTariffConfig) : DEFAULT_SERVER_TARIFF_CONFIG;
   const classCfg = isComm ? safeCfg.commercial : safeCfg.residential;
-  const rate =
-    typeof classCfg?.ratePerM3 === "number" && classCfg.ratePerM3 > 0
-      ? classCfg.ratePerM3
-      : typeof classCfg?.baseMinCharge === "number" && classCfg.baseMinCharge > 0
-        ? classCfg.baseMinCharge
-        : isComm
-          ? 25.0
-          : 16.0;
+  const minCharge =
+    typeof classCfg?.baseMinCharge === "number" && classCfg.baseMinCharge >= 0
+      ? classCfg.baseMinCharge
+      : isComm
+        ? 300.0
+        : 150.0;
+  const excessRate =
+    typeof classCfg?.tier1_rate === "number" && classCfg.tier1_rate >= 0
+      ? classCfg.tier1_rate
+      : isComm
+        ? 32.0
+        : 16.0;
   return {
-    ratePerM3: rate,
+    baseMinCharge: minCharge,
+    ratePerM3: excessRate,
     franchiseTaxRate: safeCfg.franchiseTaxRate ?? 0.02,
     latePaymentSurchargeRate: safeCfg.latePaymentSurchargeRate ?? 0.10,
   };
@@ -4747,51 +4793,45 @@ function calculateWaterTariffServer(
   tariffVersion?: number
 ): number {
   const usage = Math.max(0, Number(consumption || 0));
-  if (usage <= 0) return 0;
   const isComm = String(classification || "").toLowerCase().includes("comm");
-  const { ratePerM3 } = getEffectiveServerTariffRates(classification, tariffVersion);
   const safeCfg = inMemoryTariffConfig ? sanitizeServerTariffConfig(inMemoryTariffConfig) : DEFAULT_SERVER_TARIFF_CONFIG;
   const classCfg = isComm ? safeCfg.commercial : safeCfg.residential;
-  if (!classCfg || typeof classCfg !== "object") {
-    return Math.round(usage * ratePerM3 * 100) / 100;
-  }
 
-  const block0 = Math.min(usage, 10);
-  let total = block0 * ratePerM3;
-  let remaining = usage - block0;
+  // 0 – 10 m³ flat minimum charge (including 0 m³)
+  let total = typeof classCfg?.baseMinCharge === "number" ? classCfg.baseMinCharge : isComm ? 300.0 : 150.0;
+  let remaining = Math.max(0, usage - 10);
   if (remaining <= 0) return Math.round(total * 100) / 100;
 
-  const t1 = typeof classCfg.tier1_rate === "number" && classCfg.tier1_rate > 0 ? classCfg.tier1_rate : ratePerM3;
+  // 11 – 20 m³
+  const t1 = typeof classCfg?.tier1_rate === "number" ? classCfg.tier1_rate : isComm ? 32.0 : 16.0;
   const b1 = Math.min(remaining, 10);
   total += b1 * t1;
   remaining -= b1;
   if (remaining <= 0) return Math.round(total * 100) / 100;
 
-  const t2 = typeof classCfg.tier2_rate === "number" && classCfg.tier2_rate > 0 ? classCfg.tier2_rate : t1;
+  // 21 – 30 m³
+  const t2 = typeof classCfg?.tier2_rate === "number" ? classCfg.tier2_rate : t1;
   const b2 = Math.min(remaining, 10);
   total += b2 * t2;
   remaining -= b2;
   if (remaining <= 0) return Math.round(total * 100) / 100;
 
-  const t3 = typeof classCfg.tier3_rate === "number" && classCfg.tier3_rate > 0 ? classCfg.tier3_rate : t2;
+  // 31 – 40 m³
+  const t3 = typeof classCfg?.tier3_rate === "number" ? classCfg.tier3_rate : t2;
   const b3 = Math.min(remaining, 10);
   total += b3 * t3;
   remaining -= b3;
   if (remaining <= 0) return Math.round(total * 100) / 100;
 
-  if (!isComm) {
-    const t4 = typeof classCfg.tier4_rate === "number" && classCfg.tier4_rate > 0 ? classCfg.tier4_rate : t3;
-    total += remaining * t4;
-    return Math.round(total * 100) / 100;
-  }
-
-  const t4 = typeof classCfg.tier4_rate === "number" && classCfg.tier4_rate > 0 ? classCfg.tier4_rate : t3;
+  // 41 – 50 m³
+  const t4 = typeof classCfg?.tier4_rate === "number" ? classCfg.tier4_rate : t3;
   const b4 = Math.min(remaining, 10);
   total += b4 * t4;
   remaining -= b4;
   if (remaining <= 0) return Math.round(total * 100) / 100;
 
-  const t5 = typeof classCfg.tier5_rate === "number" && classCfg.tier5_rate > 0 ? classCfg.tier5_rate : t4;
+  // 51+ m³
+  const t5 = typeof classCfg?.tier5_rate === "number" ? classCfg.tier5_rate : t4;
   total += remaining * t5;
   return Math.round(total * 100) / 100;
 }
@@ -4887,19 +4927,16 @@ function getCanonicalBillSettlementServer(
   );
   const usage = odo.consumption;
   const applyActiveTariff = shouldApplyActiveTariffServer(bill);
-  // Official TWD Rule: 0 m³ consumption ALWAYS produces ₱0.00 water charge, ₱0.00 franchise tax, ₱0.00 penalty
+  // Official LWUA Tariff Rule: 0–10 m³ bills flat minimum charge; locked/settled bills retain their stored billAmount
   const storedBasic =
     typeof bill.billAmount === "number" && bill.billAmount >= 0
       ? Math.round(bill.billAmount * 100) / 100
       : null;
-  const basicCharge =
-    usage <= 0
-      ? 0
-      : applyActiveTariff
-        ? calculateWaterTariffServer(usage, cls, ver)
-        : storedBasic !== null
-          ? storedBasic
-          : calculateWaterTariffServer(usage, cls, ver);
+  const basicCharge = applyActiveTariff
+    ? calculateWaterTariffServer(usage, cls, ver)
+    : storedBasic !== null
+      ? storedBasic
+      : calculateWaterTariffServer(usage, cls, ver);
   const basicChangedFromStored = storedBasic !== null && Math.abs(basicCharge - storedBasic) > 0.009;
   const franchiseTax =
     basicCharge <= 0
@@ -5132,7 +5169,7 @@ function normalizeBillingRecordToOfficialBaselineServer(r: any): any {
     !isCorrupt240Unpaid &&
     !applyActiveTariff &&
     Boolean(
-      r.tariffBaselineSchema === "twd_per_m3_v2" ||
+      r.tariffBaselineSchema === OFFICIAL_SERVER_TARIFF_SCHEMA ||
       r.paymentStatus === "paid" ||
       r.paymentStatus === "partial" ||
       paidAmt > 0 ||
@@ -5142,11 +5179,9 @@ function normalizeBillingRecordToOfficialBaselineServer(r: any): any {
     );
   if (isLockedBill) {
     const basicLocked =
-      odoNorm.consumption <= 0
-        ? 0
-        : typeof r.billAmount === "number" && r.billAmount >= 0
-          ? Math.round(r.billAmount * 100) / 100
-          : Math.max(0, Number(r.totalAmount || 0));
+      typeof r.billAmount === "number" && r.billAmount >= 0
+        ? Math.round(r.billAmount * 100) / 100
+        : Math.max(0, Number(r.totalAmount || 0));
     const fTaxLocked =
       basicLocked <= 0
         ? 0
@@ -5193,7 +5228,7 @@ function normalizeBillingRecordToOfficialBaselineServer(r: any): any {
       paidAmount: nextPaid,
       remainingBalance: remLocked,
       ...(isCleared ? { isDisconnectionNoticeIssued: nextDisc } : {}),
-      tariffBaselineSchema: "twd_per_m3_v2",
+      tariffBaselineSchema: OFFICIAL_SERVER_TARIFF_SCHEMA,
     };
   }
   const hasIssuedBilling = Boolean(
@@ -5209,7 +5244,7 @@ function normalizeBillingRecordToOfficialBaselineServer(r: any): any {
   const ver = Number(r.appliedTariffVersion || 1);
   const rates = getEffectiveServerTariffRates(cls, ver);
   const usage = odoNorm.consumption;
-  const basic = usage <= 0 ? 0 : calculateWaterTariffServer(usage, cls, ver);
+  const basic = calculateWaterTariffServer(usage, cls, ver);
   const fTax = basic <= 0 ? 0 : Math.round(basic * rates.franchiseTaxRate * 100) / 100;
   const lPen = basic <= 0 ? 0 : Math.round(basic * rates.latePaymentSurchargeRate * 100) / 100;
   const arr = Math.max(0, Number(r.arrears || 0));
@@ -5239,7 +5274,7 @@ function normalizeBillingRecordToOfficialBaselineServer(r: any): any {
     paymentStatus: nextPayStatus,
     ...(isClearedUnmigrated ? { isDisconnectionNoticeIssued: false } : {}),
     remainingBalance: remBal,
-    tariffBaselineSchema: "twd_per_m3_v2",
+    tariffBaselineSchema: OFFICIAL_SERVER_TARIFF_SCHEMA,
   };
 }
 
@@ -5306,7 +5341,7 @@ function scoreBilledSnapshotServer(s: any): [number, number, number, number, num
     (s.status === "verified" && typeof s.billAmount === "number" && Boolean(s.dueDate))
       ? 1
       : 0;
-  const hasOfficialSchema = s.tariffBaselineSchema === "twd_per_m3_v2";
+  const hasOfficialSchema = s.tariffBaselineSchema === OFFICIAL_SERVER_TARIFF_SCHEMA;
   const matchesOfficialBasic =
     typeof s.billAmount === "number" &&
     !Number.isNaN(s.billAmount) &&
@@ -5404,11 +5439,24 @@ function loadBillingsSyncStore() {
   }
 }
 
+function atomicWriteFileSync(targetPath: string, content: string): void {
+  const tmpPath = `${targetPath}.${process.pid}.tmp`;
+  try {
+    fs.writeFileSync(tmpPath, content, "utf8");
+    fs.renameSync(tmpPath, targetPath);
+  } catch {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {}
+    fs.writeFileSync(targetPath, content, "utf8");
+  }
+}
+
 function saveBillingsSyncStore() {
-  const serialized = JSON.stringify(Array.from(reconciledBillingRecords.values()), null, 2);
+  const serialized = JSON.stringify(Array.from(reconciledBillingRecords.values()));
   if (!IS_CLOUD_RUN) {
     try {
-      fs.writeFileSync(BILLINGS_SYNC_FILE, serialized, "utf8");
+      atomicWriteFileSync(BILLINGS_SYNC_FILE, serialized);
     } catch {
       // Ignore workspace write errors
     }
@@ -5417,7 +5465,7 @@ function saveBillingsSyncStore() {
     if (!fs.existsSync(TMP_RUNTIME_DIR)) {
       fs.mkdirSync(TMP_RUNTIME_DIR, { recursive: true });
     }
-    fs.writeFileSync(TMP_BILLINGS_SYNC_FILE, serialized, "utf8");
+    atomicWriteFileSync(TMP_BILLINGS_SYNC_FILE, serialized);
   } catch {
     // Ignore read-only fs environments
   }
@@ -5544,11 +5592,9 @@ function mergeBillingRecordServer(prev: any, incoming: any): any {
   const odoMerged = computeOdometerServer(candPrev, rawCurr, billedSrc.consumption ?? altSrc.consumption);
 
   const effBillAmt =
-    odoMerged.consumption <= 0
-      ? 0
-      : typeof billedSrc.billAmount === "number" && !Number.isNaN(billedSrc.billAmount) && billedSrc.billAmount >= 0
-        ? Math.round(billedSrc.billAmount * 100) / 100
-        : Math.round(Number(altSrc.billAmount || 0) * 100) / 100;
+    typeof billedSrc.billAmount === "number" && !Number.isNaN(billedSrc.billAmount) && billedSrc.billAmount >= 0
+      ? Math.round(billedSrc.billAmount * 100) / 100
+      : Math.round(Number(altSrc.billAmount || 0) * 100) / 100;
   const effFranchiseTax =
     effBillAmt <= 0
       ? 0
@@ -5637,7 +5683,7 @@ function mergeBillingRecordServer(prev: any, incoming: any): any {
     receiptNotes: payPrimary.receiptNotes || paySecondary.receiptNotes,
     imageUrl: pickRicherMediaServer(prev.imageUrl, incoming.imageUrl),
     meterImageUrl: pickRicherMediaServer(prev.meterImageUrl, incoming.meterImageUrl),
-    tariffBaselineSchema: "twd_per_m3_v2",
+    tariffBaselineSchema: OFFICIAL_SERVER_TARIFF_SCHEMA,
   });
 }
 
@@ -6723,14 +6769,14 @@ function savePortalSyncStore(): void {
       deletedMeterNumbers: Array.from(deletedServerMeterNumbers),
       mobileReadings: pendingMobileReadings,
       meters: syncedMeters,
-      notifications: inMemoryNotifications,
+      notifications: inMemoryNotifications.slice(0, 5000),
       reports: inMemoryReports,
       announcements: inMemoryAnnouncements,
       deletedAnnouncementIds: deletedServerAnnouncementIds,
       tariffConfig: inMemoryTariffConfig,
       installations: inMemoryInstallations
     };
-    serialized = JSON.stringify(payload, null, 2);
+    serialized = JSON.stringify(payload);
   } catch {
     return;
   }
@@ -6740,7 +6786,7 @@ function savePortalSyncStore(): void {
       if (!fs.existsSync(PORTAL_SYNC_DIR)) {
         fs.mkdirSync(PORTAL_SYNC_DIR, { recursive: true });
       }
-      fs.writeFileSync(PORTAL_SYNC_FILE, serialized, "utf8");
+      atomicWriteFileSync(PORTAL_SYNC_FILE, serialized);
     } catch {
       // Ignore workspace write errors
     }
@@ -6750,7 +6796,7 @@ function savePortalSyncStore(): void {
     if (!fs.existsSync(TMP_RUNTIME_DIR)) {
       fs.mkdirSync(TMP_RUNTIME_DIR, { recursive: true });
     }
-    fs.writeFileSync(TMP_PORTAL_SYNC_FILE, serialized, "utf8");
+    atomicWriteFileSync(TMP_PORTAL_SYNC_FILE, serialized);
   } catch {
     // Ignore non-writable runtime fs
   }
@@ -7117,7 +7163,7 @@ function loadPortalSyncStore(): void {
     }
 
     if (parsed?.tariffConfig && typeof parsed.tariffConfig === "object") {
-      if (parsed.tariffConfig.baselineSchema === "twd_per_m3_v2") {
+      if (parsed.tariffConfig.baselineSchema === OFFICIAL_SERVER_TARIFF_SCHEMA) {
         const sanitizedTariff = sanitizeServerTariffConfig(parsed.tariffConfig);
         inMemoryTariffConfig = sanitizedTariff;
         if (JSON.stringify(sanitizedTariff) !== JSON.stringify(parsed.tariffConfig)) {
@@ -8215,7 +8261,7 @@ function reconcileConsumerDisconnectionStateServer(
   consumer: MobileConsumerSync,
   preFilteredAccountBills?: any[],
   options?: { ledgerConfirmed?: boolean }
-): { changed: boolean; daysOverdue: number; unpaidCycles: number; totalOverdueAmount: number; transition?: "updated_to_disconnection" | "restored_to_active" } {
+): { changed: boolean; daysOverdue: number; unpaidCycles: number; totalOverdueAmount: number; transition?: "updated_to_disconnection" | "updated_to_disconnected" | "restored_to_active" } {
   if (!consumer) {
     return { changed: false, daysOverdue: 0, unpaidCycles: 0, totalOverdueAmount: 0 };
   }
@@ -8251,7 +8297,8 @@ function reconcileConsumerDisconnectionStateServer(
   const hasAnyStoredRecordForAcc = allServerBills.some(
     (b) => b && String(b.accountNumber || "").replace(/^#/, "").trim().toUpperCase() === accUpper
   );
-  const ledgerIsConfirmed = Boolean(options?.ledgerConfirmed || hasAnyStoredRecordForAcc || allServerBills.length >= 20);
+  // Only treat ledger as confirmed when explicitly verified or when bills for THIS specific account exist
+  const ledgerIsConfirmed = Boolean(options?.ledgerConfirmed || hasAnyStoredRecordForAcc);
   const sourceBills = preFilteredAccountBills || allServerBills;
   const accountIssuedBills = sourceBills.filter((b) => {
     if (
@@ -8321,6 +8368,9 @@ function reconcileConsumerDisconnectionStateServer(
   }
 
   const isExtensionActive = isConsumerExtensionActiveServer(consumer, now);
+  const hasApprovedExtension = consumer.extensionStatus === "approved" && Boolean(consumer.extensionGrantedUntil);
+  const extensionDeadlineMs = hasApprovedExtension ? parseLocalDateEndOfDayMsServer(consumer.extensionGrantedUntil) : 0;
+  const isExtensionExpired = hasApprovedExtension && extensionDeadlineMs > 0 && extensionDeadlineMs < now;
 
   // Strict Disconnection Policy: Partial payments NEVER halt or clear Disconnection Notice — full payment is required.
   let isExceeded = false;
@@ -8331,12 +8381,26 @@ function reconcileConsumerDisconnectionStateServer(
       (overdueCycles >= 2 || maxDaysOverdue >= 60);
   } else {
     const recordedBal = Number(consumer.outstandingBalance || 0);
-    isExceeded = recordedBal > 0.5 && normalizedStatus === "Disconnection Notice";
+    isExceeded = recordedBal > 0.5 && (normalizedStatus === "Disconnection Notice" || isExtensionExpired);
   }
 
   const isCurrentlyNotice = normalizedStatus === "Disconnection Notice";
 
   if (isExceeded) {
+    // If an approved payment extension has expired without full settlement, transition directly to disconnected
+    if (isExtensionExpired) {
+      const nowIso = new Date().toISOString();
+      consumer.status = "disconnected";
+      consumer.isDisconnected = true;
+      consumer.disconnectedAt = consumer.disconnectedAt || nowIso;
+      consumer.extensionStatus = "expired";
+      consumer.statusUpdatedAt = nowIso;
+      consumer.gracePeriodOverdueDays = maxDaysOverdue;
+      consumer.unpaidCyclesCount = overdueCycles;
+      consumer.blockReason = `Approved payment extension expired on ${consumer.extensionGrantedUntil} without full settlement (PHP ${totalOverdueAmount.toFixed(2)} remaining). Automatically disconnected.`;
+      return { changed: true, daysOverdue: maxDaysOverdue, unpaidCycles: overdueCycles, totalOverdueAmount, transition: "updated_to_disconnected" };
+    }
+
     if (!isExtensionActive && !isCurrentlyNotice) {
       const nowIso = new Date().toISOString();
       consumer.status = "Disconnection Notice";
@@ -8396,6 +8460,20 @@ function reconcileConsumerDisconnectionStateServer(
 }
 
 function runServerGracePeriodScan(): ServerGracePeriodScanResult {
+  // Never mutate consumer statuses mid-hydration while Firestore bills/consumers are still loading
+  if (isHydratingFromFirestore) {
+    const disconnectionNoticeTotal = syncedConsumers.filter(
+      c => normalizeConsumerStatusServer(c.status, c.isDisconnected) === "Disconnection Notice"
+    ).length;
+    return serverLastScanResult || {
+      timestamp: new Date().toISOString(),
+      totalScanned: syncedConsumers.length,
+      updatedToDisconnection: 0,
+      disconnectionNoticeTotal,
+      details: []
+    };
+  }
+
   let updatedCount = 0;
   let restoredCount = 0;
   let anyChanged = false;
@@ -8408,7 +8486,16 @@ function runServerGracePeriodScan(): ServerGracePeriodScanResult {
       anyChanged = true;
       changedConsumers.push(consumer);
     }
-    if (res.transition === "updated_to_disconnection") {
+    if (res.transition === "updated_to_disconnected") {
+      updatedCount++;
+      details.push({
+        accountNumber: consumer.accountNumber,
+        name: consumer.name,
+        status: "disconnected",
+        daysOverdue: res.daysOverdue,
+        reason: `Approved payment extension expired without full payment (${res.daysOverdue} days overdue) — automatically disconnected`
+      });
+    } else if (res.transition === "updated_to_disconnection") {
       updatedCount++;
       details.push({
         accountNumber: consumer.accountNumber,
@@ -8476,14 +8563,8 @@ function runServerGracePeriodScan(): ServerGracePeriodScanResult {
   return serverLastScanResult;
 }
 
-// Run initial scan at boot time
-setTimeout(() => {
-  try {
-    runServerGracePeriodScan();
-  } catch (e) {
-    console.error("[Background Service Error]: Initial scan failed", e);
-  }
-}, 3000);
+// Initial scan runs right after boot Firestore hydration inside startBackgroundPeerBridges()
+// so it never races with Firestore billing ledger hydration.
 
 // Run continuous background scan every 60 seconds
 const gracePeriodInterval = setInterval(() => {
@@ -10456,7 +10537,9 @@ async function hydrateServerStateFromFirestore(): Promise<void> {
         const tDoc = decodeFirestoreRestDocServer(await tResp.json());
         if (
           tDoc &&
-          (tDoc.baselineSchema === "twd_per_m3_v2" || typeof tDoc.residentialBaseRate === "number" || typeof tDoc.version === "number")
+          tDoc.baselineSchema === OFFICIAL_SERVER_TARIFF_SCHEMA &&
+          tDoc.residential &&
+          tDoc.commercial
         ) {
           const remoteVer = Number(tDoc.version || 0);
           const localVer = Number(inMemoryTariffConfig?.version || 0);
@@ -10465,7 +10548,7 @@ async function hydrateServerStateFromFirestore(): Promise<void> {
           if (!inMemoryTariffConfig || remoteVer > localVer || (remoteVer === localVer && remoteTs > localTs)) {
             inMemoryTariffConfig = sanitizeServerTariffConfig({
               ...tDoc,
-              baselineSchema: tDoc.baselineSchema || "twd_per_m3_v2",
+              baselineSchema: OFFICIAL_SERVER_TARIFF_SCHEMA,
             });
             portalChanged = true;
           }
@@ -10844,16 +10927,24 @@ async function hydrateServerStateFromFirestore(): Promise<void> {
   }
 }
 
+let peerBridgeInterval: ReturnType<typeof setInterval> | null = null;
+
 // Boot live outbound System Site + Mobile Field Terminal WebSockets & periodic 30m Firestore reconciliation AFTER HTTP port is bound
 function startBackgroundPeerBridges() {
   setTimeout(async () => {
     await hydrateServerStateFromFirestore().catch(() => {});
+    try {
+      runServerGracePeriodScan();
+    } catch (e) {
+      console.error("[Background Service Error]: Post-hydration scan failed", e);
+    }
     connectMobileTerminalWebSocket();
     connectSystemSiteWebSocket();
     runFullMobileBridgeSync(true).catch(() => {});
   }, 1500);
 
-  setInterval(() => {
+  if (peerBridgeInterval) clearInterval(peerBridgeInterval);
+  peerBridgeInterval = setInterval(() => {
     if (!isServerFirestoreReadCooldown() && Date.now() - lastFirestoreHydrationAt >= 30 * 60_000) {
       hydrateServerStateFromFirestore().catch(() => {});
     }
@@ -11030,34 +11121,37 @@ function tryMathAndTariffCalculation(text: string, lang: "ceb" | "tl" | "en"): s
   if (m3Match) {
     const vol = parseFloat(m3Match[1]);
     if (!isNaN(vol) && vol >= 0 && vol < 1000) {
-      let base = 220.0;
-      let tier1 = 0; // 11-20
-      let tier2 = 0; // 21-30
-      let tier3 = 0; // 31+
+      const cfg = inMemoryTariffConfig ? sanitizeServerTariffConfig(inMemoryTariffConfig) : DEFAULT_SERVER_TARIFF_CONFIG;
+      const rCfg = cfg.residential;
+      const base = rCfg.baseMinCharge;
+      const v1 = vol > 10 ? Math.min(vol - 10, 10) : 0;
+      const v2 = vol > 20 ? Math.min(vol - 20, 10) : 0;
+      const v3 = vol > 30 ? Math.min(vol - 30, 10) : 0;
+      const v4 = vol > 40 ? Math.min(vol - 40, 10) : 0;
+      const v5 = vol > 50 ? vol - 50 : 0;
+      const tier1 = v1 * rCfg.tier1_rate;
+      const tier2 = v2 * rCfg.tier2_rate;
+      const tier3 = v3 * rCfg.tier3_rate;
+      const tier4 = v4 * rCfg.tier4_rate;
+      const tier5 = v5 * rCfg.tier5_rate;
 
-      if (vol <= 10) {
-        base = 220.0;
-      } else if (vol <= 20) {
-        tier1 = (vol - 10) * 24.50;
-      } else if (vol <= 30) {
-        tier1 = 10 * 24.50;
-        tier2 = (vol - 20) * 27.80;
-      } else {
-        tier1 = 10 * 24.50;
-        tier2 = 10 * 27.80;
-        tier3 = (vol - 30) * 31.50;
-      }
-
-      const subtotal = base + tier1 + tier2 + tier3;
-      const franchiseTax = subtotal * 0.02;
-      const totalEstimated = subtotal + franchiseTax;
+      const subtotal = Math.round((base + tier1 + tier2 + tier3 + tier4 + tier5) * 100) / 100;
+      const taxRate = cfg.franchiseTaxRate ?? 0.02;
+      const franchiseTax = Math.round(subtotal * taxRate * 100) / 100;
+      const totalEstimated = Math.round((subtotal + franchiseTax) * 100) / 100;
+      const tierLines =
+        `${tier1 > 0 ? `2. **11 – 20 m³ (${v1} m³ × ₱${rCfg.tier1_rate.toFixed(2)}):** ₱${tier1.toFixed(2)}\n` : ""}` +
+        `${tier2 > 0 ? `3. **21 – 30 m³ (${v2} m³ × ₱${rCfg.tier2_rate.toFixed(2)}):** ₱${tier2.toFixed(2)}\n` : ""}` +
+        `${tier3 > 0 ? `4. **31 – 40 m³ (${v3} m³ × ₱${rCfg.tier3_rate.toFixed(2)}):** ₱${tier3.toFixed(2)}\n` : ""}` +
+        `${tier4 > 0 ? `5. **41 – 50 m³ (${v4} m³ × ₱${rCfg.tier4_rate.toFixed(2)}):** ₱${tier4.toFixed(2)}\n` : ""}` +
+        `${tier5 > 0 ? `6. **51+ m³ (${v5} m³ × ₱${rCfg.tier5_rate.toFixed(2)}):** ₱${tier5.toFixed(2)}\n` : ""}`;
 
       if (lang === "ceb") {
         return `Ania ang opisyal nga kwenta sa konsumo nga **${vol} m³ (metro kubiko)** alang sa Residential connection:
 
-1. **Unang 10 m³ (Base Rate):** ₱220.00
-${tier1 > 0 ? `2. **11 - 20 m³ (${Math.min(vol - 10, 10)} m³ × ₱24.50):** ₱${tier1.toFixed(2)}\n` : ""}${tier2 > 0 ? `3. **21 - 30 m³ (${Math.min(vol - 20, 10)} m³ × ₱27.80):** ₱${tier2.toFixed(2)}\n` : ""}${tier3 > 0 ? `4. **31 m³ pataas (${(vol - 30).toFixed(1)} m³ × ₱31.50):** ₱${tier3.toFixed(2)}\n` : ""}
-- **Subtotal:** ₱${subtotal.toFixed(2)}
+1. **0 – 10 m³ (Minimum Charge):** ₱${base.toFixed(2)}
+${tierLines}
+- **Subtotal (Basic Water Charge):** ₱${subtotal.toFixed(2)}
 - **2% Franchise Tax:** ₱${franchiseTax.toFixed(2)}
 - **Banabana nga Kinatibuk-ang Bayronon:** **₱${totalEstimated.toFixed(2)}** 💧
 
@@ -11066,9 +11160,9 @@ ${tier1 > 0 ? `2. **11 - 20 m³ (${Math.min(vol - 10, 10)} m³ × ₱24.50):** �
       if (lang === "tl") {
         return `Narito po ang opisyal na kalkulasyon para sa konsumong **${vol} m³ (cubic meters)** sa Residential connection:
 
-1. **Unang 10 m³ (Base Rate):** ₱220.00
-${tier1 > 0 ? `2. **11 - 20 m³ (${Math.min(vol - 10, 10)} m³ × ₱24.50):** ₱${tier1.toFixed(2)}\n` : ""}${tier2 > 0 ? `3. **21 - 30 m³ (${Math.min(vol - 20, 10)} m³ × ₱27.80):** ₱${tier2.toFixed(2)}\n` : ""}${tier3 > 0 ? `4. **31 m³ pataas (${(vol - 30).toFixed(1)} m³ × ₱31.50):** ₱${tier3.toFixed(2)}\n` : ""}
-- **Subtotal:** ₱${subtotal.toFixed(2)}
+1. **0 – 10 m³ (Minimum Charge):** ₱${base.toFixed(2)}
+${tierLines}
+- **Subtotal (Basic Water Charge):** ₱${subtotal.toFixed(2)}
 - **2% Franchise Tax:** ₱${franchiseTax.toFixed(2)}
 - **Tinatayang Kabuuang Halaga:** **₱${totalEstimated.toFixed(2)}** 💧
 
@@ -11076,9 +11170,9 @@ ${tier1 > 0 ? `2. **11 - 20 m³ (${Math.min(vol - 10, 10)} m³ × ₱24.50):** �
       }
       return `Here is the official calculation for **${vol} m³ (cubic meters)** consumption on a Residential line:
 
-1. **First 10 m³ (Base Rate):** ₱220.00
-${tier1 > 0 ? `2. **11 - 20 m³ (${Math.min(vol - 10, 10)} m³ × ₱24.50):** ₱${tier1.toFixed(2)}\n` : ""}${tier2 > 0 ? `3. **21 - 30 m³ (${Math.min(vol - 20, 10)} m³ × ₱27.80):** ₱${tier2.toFixed(2)}\n` : ""}${tier3 > 0 ? `4. **Over 30 m³ (${(vol - 30).toFixed(1)} m³ × ₱31.50):** ₱${tier3.toFixed(2)}\n` : ""}
-- **Subtotal:** ₱${subtotal.toFixed(2)}
+1. **0 – 10 m³ (Minimum Charge):** ₱${base.toFixed(2)}
+${tierLines}
+- **Subtotal (Basic Water Charge):** ₱${subtotal.toFixed(2)}
 - **2% Franchise Tax:** ₱${franchiseTax.toFixed(2)}
 - **Estimated Total Bill:** **₱${totalEstimated.toFixed(2)}** 💧
 
@@ -12261,3 +12355,42 @@ setupServer().catch((err) => {
     httpServer.listen(PORT, "0.0.0.0");
   } catch {}
 });
+
+// Graceful shutdown for Render / Cloud Run restarts: flush stores atomically, stop timers & close sockets
+let isShuttingDown = false;
+function handleGracefulShutdown(signal: string): void {
+  if (isShuttingDown) return;
+  isShuttingDown = true;
+  console.log(`[Server Shutdown] Received ${signal} — flushing runtime stores and closing connections...`);
+
+  try { clearInterval(gracePeriodInterval); } catch {}
+  try { clearInterval(pingInterval); } catch {}
+  try { if (peerBridgeInterval) clearInterval(peerBridgeInterval); } catch {}
+  try { terminateSharedOcrWorker(); } catch {}
+
+  try { saveBillingsSyncStore(); } catch {}
+  try { savePortalSyncStore(); } catch {}
+
+  const forceExitTimer = setTimeout(() => {
+    process.exit(0);
+  }, 5000);
+  if (typeof forceExitTimer.unref === "function") {
+    forceExitTimer.unref();
+  }
+
+  try {
+    wss.close();
+  } catch {}
+
+  try {
+    httpServer.close(() => {
+      clearTimeout(forceExitTimer);
+      process.exit(0);
+    });
+  } catch {
+    process.exit(0);
+  }
+}
+
+process.once("SIGTERM", () => handleGracefulShutdown("SIGTERM"));
+process.once("SIGINT", () => handleGracefulShutdown("SIGINT"));

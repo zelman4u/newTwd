@@ -6027,7 +6027,7 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                       : 'bg-slate-900 text-slate-300 border border-slate-800 hover:bg-slate-800 hover:text-white'
                   }`}
                 >
-                  Bills Ledger ({readings.filter(r => r.status === 'verified').length})
+                  Bills Ledger ({readings.filter(r => isOfficialBillIssued(r)).length})
                 </button>
                 <button
                   type="button"
@@ -6038,7 +6038,7 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                       : 'bg-slate-900 text-slate-300 border border-slate-800 hover:bg-slate-800 hover:text-white'
                   }`}
                 >
-                  Receipts Log ({readings.filter(r => r.paymentStatus === 'paid').length})
+                  Receipts Log ({readings.filter(r => isOfficialBillIssued(r) && (r.paymentStatus === 'paid' || (r.paymentStatus === 'partial' && Number(r.paidAmount || 0) > 0))).length})
                 </button>
                 <button
                   type="button"
@@ -11910,17 +11910,18 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                   <button
                     type="button"
                     onClick={() => setSettingsSubTab('tariff')}
-                    className={`px-4 py-2.5 rounded-none text-xs font-black uppercase tracking-wider transition flex items-center space-x-2 border cursor-pointer ${
+                    className={`px-4 py-2.5 rounded-lg text-xs font-bold tracking-wide transition flex items-center space-x-2 border cursor-pointer ${
                       settingsSubTab === 'tariff'
-                        ? 'bg-blue-600 text-white border-blue-600 shadow-md ring-2 ring-blue-400/30'
+                        ? 'bg-blue-600 text-white border-blue-500 shadow-sm'
                         : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
                     }`}
                   >
-                    <TrendingUp className="h-4 w-4 shrink-0 text-emerald-300" />
-                    <span>Water Tariff Rates & Price Hike Manager</span>
-                    <span className="bg-emerald-400 text-slate-950 font-black text-[9px] px-1.5 py-0.5 rounded-none uppercase">
-                      LWUA Rate Engine
-                    </span>
+                    <TrendingUp
+                      className={`h-4 w-4 shrink-0 ${
+                        settingsSubTab === 'tariff' ? 'text-emerald-300' : 'text-emerald-600'
+                      }`}
+                    />
+                    <span>Water Tariff &amp; Price Adjustments</span>
                   </button>
                 </div>
               </div>
@@ -12041,7 +12042,7 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                           </span>
                         </div>
                         <p className="text-xs text-slate-200 mt-1 font-medium">
-                          Residential: <strong className="text-emerald-400 font-mono">₱{(activeTariff.residential.ratePerM3 ?? activeTariff.residential.baseMinCharge).toFixed(2)}/m³</strong> • Commercial: <strong className="text-blue-400 font-mono">₱{(activeTariff.commercial.ratePerM3 ?? activeTariff.commercial.baseMinCharge).toFixed(2)}/m³</strong> • Franchise Tax: <strong className="text-indigo-300 font-mono">{(activeTariff.franchiseTaxRate * 100).toFixed(0)}%</strong> • Late Penalty: <strong className="text-amber-300 font-mono">{(activeTariff.latePaymentSurchargeRate * 100).toFixed(0)}%</strong>
+                          Residential: <strong className="text-emerald-400 font-mono">₱{activeTariff.residential.baseMinCharge.toFixed(2)} min (0–10 m³)</strong> • Commercial: <strong className="text-blue-400 font-mono">₱{activeTariff.commercial.baseMinCharge.toFixed(2)} min (0–10 m³)</strong> • Franchise Tax: <strong className="text-indigo-300 font-mono">{(activeTariff.franchiseTaxRate * 100).toFixed(0)}%</strong> • Late Penalty: <strong className="text-amber-300 font-mono">{(activeTariff.latePaymentSurchargeRate * 100).toFixed(0)}%</strong>
                         </p>
                       </div>
                     </div>
@@ -14938,6 +14939,7 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
         const implausibleWrap = isImplausibleRollover(prevIdx, currIdx);
         const previewUsage = implausibleWrap ? 0 : odoPreview.consumption;
         const previewCfg = getActiveTariffConfig();
+        const previewMinCharge = cls === 'Commercial' ? previewCfg.commercial.baseMinCharge : previewCfg.residential.baseMinCharge;
         const previewRatePerM3 = getEffectiveRatePerM3(cls, previewCfg);
         const previewWaterAmt = calculateWaterTariff(previewUsage, cls, previewCfg);
         const previewTax = calculateFranchiseTax(previewWaterAmt, previewCfg);
@@ -15148,7 +15150,10 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                     </span>
                   </div>
                   <div className="flex justify-between text-slate-400">
-                    <span>Net Consumption ({cls} @ ₱{previewRatePerM3.toFixed(2)}/m³)</span>
+                    <span>
+                      Net Consumption ({cls} · Min ₱{previewMinCharge.toFixed(2)} for 0–10 m³
+                      {previewUsage > 10 ? `, excess from ₱${previewRatePerM3.toFixed(2)}/m³` : ''})
+                    </span>
                     <span className="font-mono tabular-nums font-bold text-cyan-300">{previewUsage} m³</span>
                   </div>
                   <div className="flex justify-between text-slate-300">

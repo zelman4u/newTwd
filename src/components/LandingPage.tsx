@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   Droplet, 
   MapPin, 
@@ -33,10 +33,19 @@ import {
   calculateFranchiseTax,
   calculateLatePenalty,
   getEffectiveRatePerM3,
+  getActiveTariffConfig,
+  saveActiveTariffConfig,
+  sanitizeWaterTariffConfig,
+  isOfficialBaselineSchemaConfig,
+  getTariffBreakdown,
+  TariffTierBreakdown,
+  WaterTariffConfig,
 } from '../utils/tariffCalculator';
 import { sanitizeAnnouncements } from '../utils/announcementSanitizer';
 import { DistrictProfileSection } from './common/DistrictProfileSection';
 import { useToast } from '../context/ToastContext';
+import { apiClient } from '../services/apiClient';
+import { initRealtimeSocket } from '../services/realtimeSocket';
 
 interface LandingPageProps {
   announcements: Announcement[];
@@ -61,7 +70,13 @@ export default function LandingPage({ announcements, onNavigate }: LandingPagePr
     totalBeforeDue: number;
     latePenalty: number;
     amountAfterDue: number;
+    tiers: TariffTierBreakdown[];
   } | null>(null);
+
+  // Live Water Tariff Configuration synced with Admin Tariff Manager, Backend API & Realtime WebSocket
+  const [activeTariff, setActiveTariff] = useState<WaterTariffConfig>(() =>
+    sanitizeWaterTariffConfig(getActiveTariffConfig())
+  );
 
   // Customer Service Contact Form State
   const [contactName, setContactName] = useState('');
@@ -69,12 +84,17 @@ export default function LandingPage({ announcements, onNavigate }: LandingPagePr
   const [contactMsg, setContactMsg] = useState('');
   const [contactSent, setContactSent] = useState(false);
 
-  const calculateWaterBill = (usage: number, type: 'Residential' | 'Commercial') => {
-    const ratePerM3 = getEffectiveRatePerM3(type);
-    const basicCharge = calculateWaterTariff(usage, type);
-    const franchiseTax = calculateFranchiseTax(basicCharge);
+  const calculateWaterBill = (
+    usage: number,
+    type: 'Residential' | 'Commercial',
+    tariff: WaterTariffConfig = activeTariff
+  ) => {
+    const breakdown = getTariffBreakdown(usage, type, tariff);
+    const ratePerM3 = getEffectiveRatePerM3(type, tariff);
+    const basicCharge = breakdown.totalBill;
+    const franchiseTax = breakdown.franchiseTax;
     const totalBeforeDue = Math.round((basicCharge + franchiseTax) * 100) / 100;
-    const latePenalty = calculateLatePenalty(basicCharge);
+    const latePenalty = breakdown.latePenalty;
     const amountAfterDue = Math.round((totalBeforeDue + latePenalty) * 100) / 100;
     return {
       ratePerM3,
@@ -83,12 +103,87 @@ export default function LandingPage({ announcements, onNavigate }: LandingPagePr
       totalBeforeDue,
       latePenalty,
       amountAfterDue,
+      tiers: breakdown.tiers,
     };
   };
 
+  // Keep Landing Page tariff schedule & calculator synchronized in real time when Admin updates rates
+  useEffect(() => {
+    const syncLocalTariff = () => {
+      setActiveTariff(sanitizeWaterTariffConfig(getActiveTariffConfig()));
+    };
+
+    const applyIncomingTariff = (incoming: any) => {
+      if (!incoming || !isOfficialBaselineSchemaConfig(incoming)) return;
+      const sanitized = sanitizeWaterTariffConfig(incoming as WaterTariffConfig);
+      const current = getActiveTariffConfig();
+      const incomingVersion = Number(sanitized.version || 0);
+      const currentVersion = Number(current.version || 0);
+      const incomingUpdated = new Date(sanitized.updatedAt || 0).getTime();
+      const currentUpdated = new Date(current.updatedAt || 0).getTime();
+      if (
+        incomingVersion > currentVersion ||
+        (incomingVersion === currentVersion && incomingUpdated > currentUpdated)
+      ) {
+        saveActiveTariffConfig(sanitized);
+        setActiveTariff(sanitized);
+      } else {
+        setActiveTariff(sanitizeWaterTariffConfig(getActiveTariffConfig()));
+      }
+    };
+
+    // Hydrate latest tariff config from backend API on mount
+    apiClient
+      .getTariffConfig({ skipLogging: true })
+      .then((res) => {
+        if (res?.config) applyIncomingTariff(res.config);
+      })
+      .catch(() => {});
+
+    const handleTariffEvent = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      if (detail && isOfficialBaselineSchemaConfig(detail)) {
+        setActiveTariff(sanitizeWaterTariffConfig(detail));
+      } else {
+        syncLocalTariff();
+      }
+    };
+
+    window.addEventListener('twd_tariff_updated', handleTariffEvent);
+    window.addEventListener('twd_database_updated', syncLocalTariff);
+    window.addEventListener('storage', syncLocalTariff);
+
+    const unsubscribeSocket = initRealtimeSocket((msg) => {
+      if (msg?.type === 'tariff:updated' && msg.payload?.config) {
+        applyIncomingTariff(msg.payload.config);
+      }
+    });
+
+    return () => {
+      window.removeEventListener('twd_tariff_updated', handleTariffEvent);
+      window.removeEventListener('twd_database_updated', syncLocalTariff);
+      window.removeEventListener('storage', syncLocalTariff);
+      unsubscribeSocket();
+    };
+  }, []);
+
+  // Recompute visible bill estimate automatically whenever active tariff changes
+  useEffect(() => {
+    setCalculatedBill((prev) => (prev !== null ? calculateWaterBill(calcUsage, calcType, activeTariff) : null));
+  }, [activeTariff]);
+
+  const resMin = activeTariff.residential.baseMinCharge;
+  const commMin = activeTariff.commercial.baseMinCharge;
+  const resRate = getEffectiveRatePerM3('Residential', activeTariff);
+  const commRate = getEffectiveRatePerM3('Commercial', activeTariff);
+  const taxPercent = Math.round((activeTariff.franchiseTaxRate ?? 0.02) * 1000) / 10;
+  const penaltyPercent = Math.round((activeTariff.latePaymentSurchargeRate ?? 0.1) * 1000) / 10;
+  const res10Sample = calculateWaterBill(10, 'Residential', activeTariff);
+  const comm10Sample = calculateWaterBill(10, 'Commercial', activeTariff);
+
   const handleCalculate = (e: React.FormEvent) => {
     e.preventDefault();
-    const result = calculateWaterBill(calcUsage, calcType);
+    const result = calculateWaterBill(calcUsage, calcType, activeTariff);
     setCalculatedBill(result);
   };
 
@@ -123,7 +218,7 @@ export default function LandingPage({ announcements, onNavigate }: LandingPagePr
     },
     {
       q: "How are the water tariff calculations calculated?",
-      a: "0 m³ consumption (initial baseline reading) costs ₱0.00. Official baseline rates per cubic meter are ₱10.00/m³ for Residential accounts and ₱25.00/m³ for Commercial accounts, plus a mandatory 2% Local Franchise Tax. Accounts paid after the monthly due date incur a 10% late payment penalty on the basic water charge."
+      a: `Under ${activeTariff.resolutionNumber} (effective ${activeTariff.effectiveDate}), 0 – 10 m³ is billed at a flat minimum charge of ₱${resMin.toFixed(2)} for Residential accounts and ₱${commMin.toFixed(2)} for Commercial accounts. Excess usage beyond 10 m³ follows progressive LWUA tiers (Residential ₱${activeTariff.residential.tier1_rate.toFixed(2)} to ₱${activeTariff.residential.tier5_rate.toFixed(2)}/m³; Commercial ₱${activeTariff.commercial.tier1_rate.toFixed(2)} to ₱${activeTariff.commercial.tier5_rate.toFixed(2)}/m³), plus a mandatory ${taxPercent}% Local Franchise Tax and ${penaltyPercent}% late payment penalty after the due date.`
     }
   ];
 
@@ -363,7 +458,7 @@ export default function LandingPage({ announcements, onNavigate }: LandingPagePr
                     <ChevronRight className="h-4 w-4 text-slate-500 group-hover:text-sky-400 group-hover:translate-x-0.5 transition" />
                   </div>
                   <span className="text-sm font-extrabold text-slate-100 group-hover:text-white block">Official Water Rates</span>
-                  <span className="text-xs text-slate-400 mt-0.5 block">₱10/m³ Residential Baseline</span>
+                  <span className="text-xs font-mono tabular-nums text-slate-400 mt-0.5 block">₱{resMin.toFixed(2)} Res · ₱{commMin.toFixed(2)} Comm (0–10 m³)</span>
                 </a>
 
                 <a 
@@ -452,12 +547,12 @@ export default function LandingPage({ announcements, onNavigate }: LandingPagePr
                       </span>
                     </div>
                     {(() => {
-                      const heroSample = calculateWaterBill(15, 'Residential');
+                      const heroSample = calculateWaterBill(15, 'Residential', activeTariff);
                       return (
                         <p className="text-2xl font-black font-mono tabular-nums text-blue-400">
                           ₱{heroSample.totalBeforeDue.toFixed(2)}{' '}
                           <span className="text-xs font-sans font-normal text-slate-400">
-                            for 15 m³ @ ₱{heroSample.ratePerM3.toFixed(0)}/m³ (incl. 2% tax)
+                            for 15 m³ (₱{resMin.toFixed(0)} min + 5 m³ @ ₱{resRate.toFixed(2)} + {taxPercent}% tax)
                           </span>
                         </p>
                       );
@@ -498,27 +593,27 @@ export default function LandingPage({ announcements, onNavigate }: LandingPagePr
                 <Droplet className="h-4 w-4 fill-sky-400 text-sky-400 shrink-0" />
                 <span>Official Price Baseline</span>
                 <span className="text-slate-600">·</span>
-                <span className="text-slate-400 font-medium normal-case">Standard Tariff</span>
+                <span className="text-slate-400 font-medium normal-case">{activeTariff.resolutionNumber} · Effective {activeTariff.effectiveDate}</span>
               </div>
               <h3 className="text-3xl sm:text-4xl font-black text-slate-100 tracking-tight leading-tight">
                 Official Water Tariff Schedule
               </h3>
               <p className="text-slate-300 leading-relaxed text-base sm:text-lg">
-                Tagoloan Water District implements a clear, straightforward per-cubic-meter tariff schedule for all metered connections. Initial baseline readings (0 m³) incur ₱0.00 charge, with statutory Franchise Tax (2%) and Late Payment Penalty (10% after due date) applied uniformly.
+                Tagoloan Water District implements the official LWUA progressive water tariff schedule: 0 – 10 m³ is covered by a flat monthly minimum charge, while excess consumption from 11 m³ onward is billed per cubic meter by tier, plus statutory Franchise Tax ({taxPercent}%) and Late Payment Penalty ({penaltyPercent}% after due date).
               </p>
 
               <div className="bg-slate-900 border border-slate-800 p-6 rounded-2xl shadow-sm space-y-4">
                 <div className="flex items-start space-x-3 text-sm text-slate-300">
                   <CheckCircle className="h-5 w-5 text-emerald-400 shrink-0 mt-0.5" />
-                  <span><strong className="text-slate-100">Residential Rate:</strong> ₱10.00 per cubic meter (₱10/m³) · Baseline 0 m³ = ₱0.00.</span>
+                  <span><strong className="text-slate-100">Residential (0 – 10 m³ Minimum):</strong> ₱{resMin.toFixed(2)} flat (₱{res10Sample.totalBeforeDue.toFixed(2)} incl. {taxPercent}% tax) · Excess ₱{activeTariff.residential.tier1_rate.toFixed(2)}–₱{activeTariff.residential.tier5_rate.toFixed(2)}/m³.</span>
                 </div>
                 <div className="flex items-start space-x-3 text-sm text-slate-300">
                   <CheckCircle className="h-5 w-5 text-emerald-400 shrink-0 mt-0.5" />
-                  <span><strong className="text-slate-100">Commercial Rate:</strong> ₱25.00 per cubic meter (₱25/m³) · Baseline 0 m³ = ₱0.00.</span>
+                  <span><strong className="text-slate-100">Commercial (0 – 10 m³ Minimum):</strong> ₱{commMin.toFixed(2)} flat (₱{comm10Sample.totalBeforeDue.toFixed(2)} incl. {taxPercent}% tax) · Excess ₱{activeTariff.commercial.tier1_rate.toFixed(2)}–₱{activeTariff.commercial.tier5_rate.toFixed(2)}/m³.</span>
                 </div>
                 <div className="flex items-start space-x-3 text-sm text-slate-300">
                   <CheckCircle className="h-5 w-5 text-emerald-400 shrink-0 mt-0.5" />
-                  <span><strong className="text-slate-100">Franchise Tax &amp; Late Penalty:</strong> 2% Local Franchise Tax on basic water charge, and 10% penalty if settled after the monthly due date.</span>
+                  <span><strong className="text-slate-100">Franchise Tax &amp; Late Penalty:</strong> {taxPercent}% Local Franchise Tax on basic water charge, and {penaltyPercent}% penalty if settled after the monthly due date.</span>
                 </div>
               </div>
             </div>
@@ -526,44 +621,67 @@ export default function LandingPage({ announcements, onNavigate }: LandingPagePr
             <div className="lg:col-span-7 bg-slate-900 border border-slate-800 shadow-xl rounded-2xl p-6 sm:p-8 space-y-6">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-4">
                 <div>
-                  <h4 className="text-base font-extrabold text-slate-100">Official Price Baseline of Meter Readings</h4>
-                  <p className="text-xs text-slate-400 mt-0.5">Approved tariff matrix according to LWUA guidelines</p>
+                  <h4 className="text-base font-extrabold text-slate-100">Official LWUA Progressive Tariff Matrix</h4>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    Approved under {activeTariff.resolutionNumber} · Effective {activeTariff.effectiveDate}
+                  </p>
                 </div>
                 <span className="text-xs font-mono font-bold text-sky-400 bg-sky-950/60 px-2.5 py-1 rounded border border-sky-800/60">
-                  0 m³ Baseline = ₱0.00
+                  +{taxPercent}% Tax · +{penaltyPercent}% Late
                 </span>
               </div>
               <div className="overflow-x-auto">
                 <table className="min-w-full text-sm text-left">
                   <thead className="bg-slate-950 text-slate-400 text-xs font-bold uppercase border-b border-slate-800">
                     <tr>
-                      <th className="px-4 py-3.5">Customer Type</th>
-                      <th className="px-4 py-3.5">Rate per Cubic Meter</th>
-                      <th className="px-4 py-3.5">Franchise Tax</th>
-                      <th className="px-4 py-3.5">Late Penalty</th>
-                      <th className="px-4 py-3.5 text-right">Sample (10 m³)</th>
+                      <th className="px-4 py-3.5">Consumption Tier</th>
+                      <th className="px-4 py-3.5">Basis</th>
+                      <th className="px-4 py-3.5 text-right">Residential</th>
+                      <th className="px-4 py-3.5 text-right">Commercial</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-800 text-slate-200 text-xs font-medium">
-                    <tr>
-                      <td className="px-4 py-4 font-bold text-slate-100">Residential</td>
-                      <td className="px-4 py-4 font-mono tabular-nums font-black text-emerald-400 text-sm">₱10.00 / m³</td>
-                      <td className="px-4 py-4 font-mono tabular-nums text-slate-200">2%</td>
-                      <td className="px-4 py-4 font-mono tabular-nums text-amber-300">10% (after due)</td>
-                      <td className="px-4 py-4 font-mono tabular-nums font-bold text-right text-slate-100">₱102.00</td>
+                  <tbody className="divide-y divide-slate-800 text-slate-200 text-xs font-medium font-mono tabular-nums">
+                    <tr className="bg-slate-950/50">
+                      <td className="px-4 py-3.5 font-sans font-bold text-white">0 – 10 m³ (Minimum)</td>
+                      <td className="px-4 py-3.5 font-sans text-slate-400">Flat Minimum</td>
+                      <td className="px-4 py-3.5 text-right font-black text-emerald-400 text-sm">₱{activeTariff.residential.baseMinCharge.toFixed(2)}</td>
+                      <td className="px-4 py-3.5 text-right font-black text-sky-400 text-sm">₱{activeTariff.commercial.baseMinCharge.toFixed(2)}</td>
                     </tr>
                     <tr>
-                      <td className="px-4 py-4 font-bold text-slate-100">Commercial</td>
-                      <td className="px-4 py-4 font-mono tabular-nums font-black text-sky-400 text-sm">₱25.00 / m³</td>
-                      <td className="px-4 py-4 font-mono tabular-nums text-slate-200">2%</td>
-                      <td className="px-4 py-4 font-mono tabular-nums text-amber-300">10% (after due)</td>
-                      <td className="px-4 py-4 font-mono tabular-nums font-bold text-right text-slate-100">₱255.00</td>
+                      <td className="px-4 py-3 font-sans font-semibold text-slate-200">11 – 20 m³</td>
+                      <td className="px-4 py-3 font-sans text-slate-400">Per m³</td>
+                      <td className="px-4 py-3 text-right text-emerald-300">₱{activeTariff.residential.tier1_rate.toFixed(2)} / m³</td>
+                      <td className="px-4 py-3 text-right text-sky-300">₱{activeTariff.commercial.tier1_rate.toFixed(2)} / m³</td>
+                    </tr>
+                    <tr>
+                      <td className="px-4 py-3 font-sans font-semibold text-slate-200">21 – 30 m³</td>
+                      <td className="px-4 py-3 font-sans text-slate-400">Per m³</td>
+                      <td className="px-4 py-3 text-right text-emerald-300">₱{activeTariff.residential.tier2_rate.toFixed(2)} / m³</td>
+                      <td className="px-4 py-3 text-right text-sky-300">₱{activeTariff.commercial.tier2_rate.toFixed(2)} / m³</td>
+                    </tr>
+                    <tr>
+                      <td className="px-4 py-3 font-sans font-semibold text-slate-200">31 – 40 m³</td>
+                      <td className="px-4 py-3 font-sans text-slate-400">Per m³</td>
+                      <td className="px-4 py-3 text-right text-emerald-300">₱{activeTariff.residential.tier3_rate.toFixed(2)} / m³</td>
+                      <td className="px-4 py-3 text-right text-sky-300">₱{activeTariff.commercial.tier3_rate.toFixed(2)} / m³</td>
+                    </tr>
+                    <tr>
+                      <td className="px-4 py-3 font-sans font-semibold text-slate-200">41 – 50 m³</td>
+                      <td className="px-4 py-3 font-sans text-slate-400">Per m³</td>
+                      <td className="px-4 py-3 text-right text-emerald-300">₱{activeTariff.residential.tier4_rate.toFixed(2)} / m³</td>
+                      <td className="px-4 py-3 text-right text-sky-300">₱{activeTariff.commercial.tier4_rate.toFixed(2)} / m³</td>
+                    </tr>
+                    <tr>
+                      <td className="px-4 py-3 font-sans font-semibold text-slate-200">51+ m³</td>
+                      <td className="px-4 py-3 font-sans text-slate-400">Per m³</td>
+                      <td className="px-4 py-3 text-right text-emerald-300">₱{activeTariff.residential.tier5_rate.toFixed(2)} / m³</td>
+                      <td className="px-4 py-3 text-right text-sky-300">₱{activeTariff.commercial.tier5_rate.toFixed(2)} / m³</td>
                     </tr>
                   </tbody>
                 </table>
               </div>
               <p className="text-[11px] text-slate-400 leading-relaxed">
-                * Sample 10 m³ total includes basic water charge (Usage × Rate/m³) plus 2% Franchise Tax. Accounts paid after the due date incur an additional 10% penalty on the basic water charge.
+                * Example 0–10 m³ total before due date: Residential ₱{res10Sample.totalBeforeDue.toFixed(2)} · Commercial ₱{comm10Sample.totalBeforeDue.toFixed(2)} (includes {taxPercent}% Franchise Tax). Accounts paid after the due date incur an additional {penaltyPercent}% penalty on the basic water charge.
               </p>
             </div>
           </div>
@@ -582,13 +700,13 @@ export default function LandingPage({ announcements, onNavigate }: LandingPagePr
                   <Calculator className="h-4 w-4 shrink-0" />
                   <span>Real-Time Estimation Utility</span>
                   <span className="text-slate-600">·</span>
-                  <span className="text-slate-400 font-medium normal-case">Live Calculator</span>
+                  <span className="text-slate-400 font-medium normal-case">{activeTariff.resolutionNumber}</span>
                 </div>
                 <h3 className="text-3xl sm:text-4xl font-black tracking-tight text-slate-100 font-sans">
                   Forecast Your Monthly Bill
                 </h3>
                 <p className="text-slate-300 text-base sm:text-lg leading-relaxed">
-                  Enter your expected cubic meter (m³) water consumption below to compute your exact monthly bill using the official TWD baseline rates (Residential ₱10/m³ · Commercial ₱25/m³), 2% Franchise Tax, and 10% late payment penalty preview.
+                  Enter your expected cubic meter (m³) water consumption below to compute your exact monthly bill using the official TWD LWUA schedule (0–10 m³ minimum: Residential ₱{resMin.toFixed(2)} · Commercial ₱{commMin.toFixed(2)}, plus progressive excess tiers), {taxPercent}% Franchise Tax, and {penaltyPercent}% late payment penalty preview.
                 </p>
                 <div className="pt-2 flex items-center space-x-6 text-xs sm:text-sm text-slate-300 font-medium">
                   <div className="flex items-center space-x-2">
@@ -611,7 +729,7 @@ export default function LandingPage({ announcements, onNavigate }: LandingPagePr
                         type="button"
                         onClick={() => {
                           setCalcType('Residential');
-                          setCalculatedBill(calculateWaterBill(calcUsage, 'Residential'));
+                          setCalculatedBill(calculateWaterBill(calcUsage, 'Residential', activeTariff));
                         }}
                         className={`py-2.5 px-3 rounded-lg text-xs font-bold transition border cursor-pointer ${
                           calcType === 'Residential' 
@@ -619,13 +737,13 @@ export default function LandingPage({ announcements, onNavigate }: LandingPagePr
                             : 'bg-slate-900 text-slate-300 border-slate-800 hover:bg-slate-800'
                         }`}
                       >
-                        Residential (₱10/m³)
+                        Residential (₱{resMin.toFixed(0)} min)
                       </button>
                       <button 
                         type="button"
                         onClick={() => {
                           setCalcType('Commercial');
-                          setCalculatedBill(calculateWaterBill(calcUsage, 'Commercial'));
+                          setCalculatedBill(calculateWaterBill(calcUsage, 'Commercial', activeTariff));
                         }}
                         className={`py-2.5 px-3 rounded-lg text-xs font-bold transition border cursor-pointer ${
                           calcType === 'Commercial' 
@@ -633,7 +751,7 @@ export default function LandingPage({ announcements, onNavigate }: LandingPagePr
                             : 'bg-slate-900 text-slate-300 border-slate-800 hover:bg-slate-800'
                         }`}
                       >
-                        Commercial (₱25/m³)
+                        Commercial (₱{commMin.toFixed(0)} min)
                       </button>
                     </div>
                   </div>
@@ -650,7 +768,7 @@ export default function LandingPage({ announcements, onNavigate }: LandingPagePr
                           const nextVal = Math.max(0, Number(e.target.value) || 0);
                           setCalcUsage(nextVal);
                           if (calculatedBill !== null) {
-                            setCalculatedBill(calculateWaterBill(nextVal, calcType));
+                            setCalculatedBill(calculateWaterBill(nextVal, calcType, activeTariff));
                           }
                         }}
                         className="w-full bg-slate-900 border border-slate-700 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 rounded-lg py-2.5 pl-3 pr-12 text-sm text-slate-100 font-mono tabular-nums font-bold focus:outline-none"
@@ -670,12 +788,23 @@ export default function LandingPage({ announcements, onNavigate }: LandingPagePr
 
                 {calculatedBill !== null && (
                   <div className="pt-4 border-t border-slate-800 space-y-2 text-xs animate-fade-in">
-                    <div className="flex justify-between text-slate-400">
-                      <span>Basic Charge ({calcUsage} m³ × ₱{calculatedBill.ratePerM3.toFixed(2)}/m³):</span>
+                    {calculatedBill.tiers.map((t) => (
+                      <div key={t.tierNumber} className="flex justify-between text-slate-400 text-[11px]">
+                        <span>
+                          {t.range}{' '}
+                          {t.isFixed
+                            ? '(Flat Minimum)'
+                            : `(${t.volumeUsed} m³ × ₱${t.ratePerM3.toFixed(2)}/m³)`}:
+                        </span>
+                        <span className="font-mono tabular-nums font-semibold text-slate-200">₱{t.subtotal.toFixed(2)}</span>
+                      </div>
+                    ))}
+                    <div className="pt-1.5 border-t border-slate-800/80 flex justify-between text-slate-300">
+                      <span>Basic Water Charge ({calcUsage} m³):</span>
                       <span className="font-mono tabular-nums font-bold text-slate-100">₱{calculatedBill.basicCharge.toFixed(2)}</span>
                     </div>
                     <div className="flex justify-between text-slate-400">
-                      <span>Franchise Tax (2%):</span>
+                      <span>Franchise Tax ({taxPercent}%):</span>
                       <span className="font-mono tabular-nums font-bold text-slate-100">₱{calculatedBill.franchiseTax.toFixed(2)}</span>
                     </div>
                     <div className="pt-2 border-t border-slate-800 flex justify-between items-baseline">
@@ -683,7 +812,7 @@ export default function LandingPage({ announcements, onNavigate }: LandingPagePr
                       <span className="text-2xl font-black font-mono tabular-nums text-amber-400">₱{calculatedBill.totalBeforeDue.toFixed(2)}</span>
                     </div>
                     <div className="flex justify-between text-[11px] text-rose-400 pt-1">
-                      <span>After Due Date (+10% Penalty: ₱{calculatedBill.latePenalty.toFixed(2)}):</span>
+                      <span>After Due Date (+{penaltyPercent}% Penalty: ₱{calculatedBill.latePenalty.toFixed(2)}):</span>
                       <span className="font-mono tabular-nums font-bold">₱{calculatedBill.amountAfterDue.toFixed(2)}</span>
                     </div>
                   </div>

@@ -204,12 +204,16 @@ export function scanAndUpdateAccounts(options?: { forceAllConsumers?: boolean })
 
     // Check if account is already disconnected (check 6 months inactivity for Account Assumption)
     if (normalizedPrevStatus === 'disconnected') {
-      const discDate = consumer.disconnectedAt ? new Date(consumer.disconnectedAt) : new Date(Date.now() - 181 * 86400000);
-      const daysDisconnected = Math.max(0, Math.floor((Date.now() - discDate.getTime()) / (1000 * 60 * 60 * 24)));
+      const nowIso = new Date().toISOString();
+      const effectiveDiscIso = consumer.disconnectedAt || consumer.statusUpdatedAt || nowIso;
+      const parsedDiscMs = new Date(effectiveDiscIso).getTime();
+      const discMs = Number.isNaN(parsedDiscMs) ? Date.now() : parsedDiscMs;
+      const daysDisconnected = Math.max(0, Math.floor((Date.now() - discMs) / (1000 * 60 * 60 * 24)));
       const isAvailableForAssumption = daysDisconnected >= 180 || Boolean(consumer.isAvailableForAssumption);
       
       if (
         (isAvailableForAssumption && !consumer.isAvailableForAssumption) ||
+        !consumer.disconnectedAt ||
         consumer.status !== 'disconnected' ||
         !consumer.isDisconnected
       ) {
@@ -235,8 +239,9 @@ export function scanAndUpdateAccounts(options?: { forceAllConsumers?: boolean })
         ...consumer,
         status: 'disconnected' as const,
         isDisconnected: true,
+        disconnectedAt: consumer.disconnectedAt || effectiveDiscIso,
         isAvailableForAssumption: Boolean(isAvailableForAssumption),
-        assumptionEligibleDate: consumer.assumptionEligibleDate || (isAvailableForAssumption ? new Date().toISOString() : undefined),
+        assumptionEligibleDate: consumer.assumptionEligibleDate || (isAvailableForAssumption ? nowIso : undefined),
         gracePeriodOverdueDays: evalResult.maxDaysOverdue,
         unpaidCyclesCount: evalResult.unpaidCycles
       };

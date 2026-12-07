@@ -4,10 +4,21 @@
  *
  * Official Tagoloan Water District Tariff & Billing Notice Engine
  *
- * OFFICIAL BASELINE PRICE SCHEDULE:
- * - Customer Type | Rate per Cubic Meter
- *   • Residential : ₱10.00 / m³ (0 m³ = ₱0.00)
- *   • Commercial  : ₱25.00 / m³ (0 m³ = ₱0.00)
+ * OFFICIAL LWUA PROGRESSIVE TARIFF SCHEDULE:
+ * - Residential (Domestic):
+ *   • 0 – 10 m³ (Minimum Charge, flat) : ₱150.00
+ *   • 11 – 20 m³                       : ₱16.00 / m³
+ *   • 21 – 30 m³                       : ₱17.50 / m³
+ *   • 31 – 40 m³                       : ₱19.50 / m³
+ *   • 41 – 50 m³                       : ₱22.00 / m³
+ *   • 51+ m³                           : ₱25.00 / m³
+ * - Commercial (2× Residential):
+ *   • 0 – 10 m³ (Minimum Charge, flat) : ₱300.00
+ *   • 11 – 20 m³                       : ₱32.00 / m³
+ *   • 21 – 30 m³                       : ₱35.00 / m³
+ *   • 31 – 40 m³                       : ₱39.00 / m³
+ *   • 41 – 50 m³                       : ₱44.00 / m³
+ *   • 51+ m³                           : ₱50.00 / m³
  * - Franchise Tax : 2% of Basic Water Charge (round(billAmount * 0.02, 2))
  * - Late Penalty  : 10% of Basic Water Charge after Due Date (round(billAmount * 0.10, 2))
  * - Total Amount Due (On/Before Due Date): Basic Water Charge + 2% Franchise Tax + Arrears
@@ -16,7 +27,7 @@
 
 import { computeOdometerConsumption } from './odometer';
 
-export const OFFICIAL_TARIFF_BASELINE_SCHEMA = 'twd_per_m3_v2';
+export const OFFICIAL_TARIFF_BASELINE_SCHEMA = 'twd_lwua_min_v3';
 
 export interface WaterTariffConfig {
   baselineSchema?: string;
@@ -27,21 +38,22 @@ export interface WaterTariffConfig {
   resolutionNumber: string;
   memoNotes: string;
   residential: {
-    ratePerM3?: number;    // Official baseline per-m³ rate (₱10.00/m³)
-    baseMinCharge: number; // 1-10 m³ per-m³ rate (₱10.00/m³)
-    tier1_rate: number;    // 11-20 m³ per-m³ rate
-    tier2_rate: number;    // 21-30 m³ per-m³ rate
-    tier3_rate: number;    // 31-40 m³ per-m³ rate
-    tier4_rate: number;    // 41+ m³ per-m³ rate
+    ratePerM3?: number;    // Starting excess rate (11-20 m³ per-m³ rate, ₱16.00/m³)
+    baseMinCharge: number; // Flat minimum charge for 0-10 m³ (₱150.00)
+    tier1_rate: number;    // 11-20 m³ per-m³ rate (₱16.00)
+    tier2_rate: number;    // 21-30 m³ per-m³ rate (₱17.50)
+    tier3_rate: number;    // 31-40 m³ per-m³ rate (₱19.50)
+    tier4_rate: number;    // 41-50 m³ per-m³ rate (₱22.00)
+    tier5_rate: number;    // 51+ m³ per-m³ rate (₱25.00)
   };
   commercial: {
-    ratePerM3?: number;    // Official baseline per-m³ rate (₱25.00/m³)
-    baseMinCharge: number; // 1-10 m³ per-m³ rate (₱25.00/m³)
-    tier1_rate: number;    // 11-20 m³ per-m³ rate
-    tier2_rate: number;    // 21-30 m³ per-m³ rate
-    tier3_rate: number;    // 31-40 m³ per-m³ rate
-    tier4_rate: number;    // 41-50 m³ per-m³ rate
-    tier5_rate: number;    // 51+ m³ per-m³ rate
+    ratePerM3?: number;    // Starting excess rate (11-20 m³ per-m³ rate, ₱32.00/m³)
+    baseMinCharge: number; // Flat minimum charge for 0-10 m³ (₱300.00)
+    tier1_rate: number;    // 11-20 m³ per-m³ rate (₱32.00)
+    tier2_rate: number;    // 21-30 m³ per-m³ rate (₱35.00)
+    tier3_rate: number;    // 31-40 m³ per-m³ rate (₱39.00)
+    tier4_rate: number;    // 41-50 m³ per-m³ rate (₱44.00)
+    tier5_rate: number;    // 51+ m³ per-m³ rate (₱50.00)
   };
   franchiseTaxRate: number; // 0.02 (2%)
   latePaymentSurchargeRate: number; // 0.10 (10%)
@@ -49,29 +61,30 @@ export interface WaterTariffConfig {
 
 export const DEFAULT_TARIFF_CONFIG: WaterTariffConfig = {
   baselineSchema: OFFICIAL_TARIFF_BASELINE_SCHEMA,
-  version: 2,
+  version: 3,
   updatedAt: '2026-11-10T00:00:00.000Z',
   updatedBy: 'Tagoloan Water District Board',
   effectiveDate: 'November 10, 2026',
   resolutionNumber: 'TWD-BR-2026-72',
   memoNotes:
-    'Official Tagoloan Water District Approved Tariff Schedule under Board Resolution TWD-BR-2026-72: Residential ₱16.00/m³, Commercial ₱25.00/m³, 2% Franchise Tax, and 10% Late Payment Penalty.',
+    'Official Tagoloan Water District LWUA Progressive Tariff Schedule under Board Resolution TWD-BR-2026-72: Residential ₱150.00 minimum (0–10 m³) + ₱16.00/₱17.50/₱19.50/₱22.00/₱25.00 per excess m³; Commercial ₱300.00 minimum (0–10 m³) + ₱32.00/₱35.00/₱39.00/₱44.00/₱50.00 per excess m³; 2% Franchise Tax and 10% Late Payment Penalty.',
   residential: {
     ratePerM3: 16.00,
-    baseMinCharge: 16.00,
+    baseMinCharge: 150.00,
     tier1_rate: 16.00,
-    tier2_rate: 16.00,
-    tier3_rate: 16.00,
-    tier4_rate: 16.00,
+    tier2_rate: 17.50,
+    tier3_rate: 19.50,
+    tier4_rate: 22.00,
+    tier5_rate: 25.00,
   },
   commercial: {
-    ratePerM3: 25.00,
-    baseMinCharge: 25.00,
-    tier1_rate: 25.00,
-    tier2_rate: 25.00,
-    tier3_rate: 25.00,
-    tier4_rate: 25.00,
-    tier5_rate: 25.00,
+    ratePerM3: 32.00,
+    baseMinCharge: 300.00,
+    tier1_rate: 32.00,
+    tier2_rate: 35.00,
+    tier3_rate: 39.00,
+    tier4_rate: 44.00,
+    tier5_rate: 50.00,
   },
   franchiseTaxRate: 0.02,
   latePaymentSurchargeRate: 0.10,
@@ -85,55 +98,41 @@ export function sanitizeWaterTariffConfig(config: WaterTariffConfig): WaterTarif
   const srcRes = config?.residential || DEFAULT_TARIFF_CONFIG.residential;
   const srcComm = config?.commercial || DEFAULT_TARIFF_CONFIG.commercial;
 
-  const healTierRate = (val: any, fallback: number): number => {
+  const healAmount = (val: any, fallback: number, maxLimit: number): number => {
     const n = Number(val);
-    return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : fallback;
+    return Number.isFinite(n) && n >= 0 && n <= maxLimit ? Math.round(n * 100) / 100 : fallback;
   };
 
-  let resT1 = healTierRate(srcRes.tier1_rate, DEFAULT_TARIFF_CONFIG.residential.tier1_rate);
-  let resT2 = healTierRate(srcRes.tier2_rate, resT1);
-  let resT3 = healTierRate(srcRes.tier3_rate, resT2);
-  let resT4 = healTierRate(srcRes.tier4_rate, resT3);
-  let resBase = healTierRate(srcRes.ratePerM3 ?? srcRes.baseMinCharge, DEFAULT_TARIFF_CONFIG.residential.ratePerM3!);
-  // Auto-heal legacy 10m³ bulk minimum charge (e.g. ₱240) accidentally stored into per-m³ Residential fields (including when written across all tiers)
-  if (resT1 >= 100) resT1 = DEFAULT_TARIFF_CONFIG.residential.tier1_rate;
-  if (resT2 >= 100) resT2 = resT1;
-  if (resT3 >= 100) resT3 = resT2;
-  if (resT4 >= 100) resT4 = resT3;
-  if (resBase >= 100) {
-    resBase = resT1 > 0 && resT1 < 100 ? resT1 : DEFAULT_TARIFF_CONFIG.residential.ratePerM3!;
-  }
+  const resMin = healAmount(srcRes.baseMinCharge, DEFAULT_TARIFF_CONFIG.residential.baseMinCharge, 50000);
+  const resT1 = healAmount(srcRes.tier1_rate, DEFAULT_TARIFF_CONFIG.residential.tier1_rate, 5000);
+  const resT2 = healAmount(srcRes.tier2_rate, DEFAULT_TARIFF_CONFIG.residential.tier2_rate, 5000);
+  const resT3 = healAmount(srcRes.tier3_rate, DEFAULT_TARIFF_CONFIG.residential.tier3_rate, 5000);
+  const resT4 = healAmount(srcRes.tier4_rate, DEFAULT_TARIFF_CONFIG.residential.tier4_rate, 5000);
+  const resT5 = healAmount((srcRes as any).tier5_rate, DEFAULT_TARIFF_CONFIG.residential.tier5_rate, 5000);
 
-  let commT1 = healTierRate(srcComm.tier1_rate, DEFAULT_TARIFF_CONFIG.commercial.tier1_rate);
-  let commT2 = healTierRate(srcComm.tier2_rate, commT1);
-  let commT3 = healTierRate(srcComm.tier3_rate, commT2);
-  let commT4 = healTierRate(srcComm.tier4_rate, commT3);
-  let commT5 = healTierRate(srcComm.tier5_rate, commT4);
-  let commBase = healTierRate(srcComm.ratePerM3 ?? srcComm.baseMinCharge, DEFAULT_TARIFF_CONFIG.commercial.ratePerM3!);
-  if (commT1 >= 200) commT1 = DEFAULT_TARIFF_CONFIG.commercial.tier1_rate;
-  if (commT2 >= 200) commT2 = commT1;
-  if (commT3 >= 200) commT3 = commT2;
-  if (commT4 >= 200) commT4 = commT3;
-  if (commT5 >= 200) commT5 = commT4;
-  if (commBase >= 200) {
-    commBase = commT1 > 0 && commT1 < 200 ? commT1 : DEFAULT_TARIFF_CONFIG.commercial.ratePerM3!;
-  }
+  const commMin = healAmount(srcComm.baseMinCharge, DEFAULT_TARIFF_CONFIG.commercial.baseMinCharge, 100000);
+  const commT1 = healAmount(srcComm.tier1_rate, DEFAULT_TARIFF_CONFIG.commercial.tier1_rate, 10000);
+  const commT2 = healAmount(srcComm.tier2_rate, DEFAULT_TARIFF_CONFIG.commercial.tier2_rate, 10000);
+  const commT3 = healAmount(srcComm.tier3_rate, DEFAULT_TARIFF_CONFIG.commercial.tier3_rate, 10000);
+  const commT4 = healAmount(srcComm.tier4_rate, DEFAULT_TARIFF_CONFIG.commercial.tier4_rate, 10000);
+  const commT5 = healAmount(srcComm.tier5_rate, DEFAULT_TARIFF_CONFIG.commercial.tier5_rate, 10000);
 
   return {
     ...DEFAULT_TARIFF_CONFIG,
     ...config,
     baselineSchema: OFFICIAL_TARIFF_BASELINE_SCHEMA,
     residential: {
-      ratePerM3: resBase,
-      baseMinCharge: resBase,
+      ratePerM3: resT1,
+      baseMinCharge: resMin,
       tier1_rate: resT1,
       tier2_rate: resT2,
       tier3_rate: resT3,
       tier4_rate: resT4,
+      tier5_rate: resT5,
     },
     commercial: {
-      ratePerM3: commBase,
-      baseMinCharge: commBase,
+      ratePerM3: commT1,
+      baseMinCharge: commMin,
       tier1_rate: commT1,
       tier2_rate: commT2,
       tier3_rate: commT3,
@@ -240,6 +239,17 @@ export interface OfficialBillingNoticeData {
   readingDate?: string;
 }
 
+export function getMinimumCharge(
+  classification: 'Residential' | 'Commercial' | 'RES' | 'COMM' = 'Residential',
+  customTariff?: WaterTariffConfig
+): number {
+  const tariff = customTariff ? sanitizeWaterTariffConfig(customTariff) : getActiveTariffConfig();
+  const isComm = classification === 'Commercial' || classification === 'COMM';
+  return isComm
+    ? tariff.commercial.baseMinCharge ?? 300.00
+    : tariff.residential.baseMinCharge ?? 150.00;
+}
+
 export function getEffectiveRatePerM3(
   classification: 'Residential' | 'Commercial' | 'RES' | 'COMM' = 'Residential',
   customTariff?: WaterTariffConfig
@@ -247,15 +257,19 @@ export function getEffectiveRatePerM3(
   const tariff = customTariff ? sanitizeWaterTariffConfig(customTariff) : getActiveTariffConfig();
   const isComm = classification === 'Commercial' || classification === 'COMM';
   if (isComm) {
-    return tariff.commercial.ratePerM3 ?? tariff.commercial.baseMinCharge ?? 25.00;
+    return tariff.commercial.tier1_rate ?? tariff.commercial.ratePerM3 ?? 32.00;
   }
-  return tariff.residential.ratePerM3 ?? tariff.residential.baseMinCharge ?? 10.00;
+  return tariff.residential.tier1_rate ?? tariff.residential.ratePerM3 ?? 16.00;
 }
 
 /**
- * Calculates basic water charge (Bill Amt.) based on cubic meter usage and classification.
- * Baseline: Residential = ₱10.00/m³, Commercial = ₱25.00/m³ (0 m³ = ₱0.00).
- * Supports per-tier rate adjustments when configured via Admin Tariff Rate Manager.
+ * Calculates basic water charge (Bill Amt.) under the LWUA progressive block schedule:
+ * - 0 – 10 m³ (including 0 m³): Flat Minimum Charge (₱150.00 Residential / ₱300.00 Commercial)
+ * - 11 – 20 m³: tier1_rate per m³ (₱16.00 Res / ₱32.00 Comm)
+ * - 21 – 30 m³: tier2_rate per m³ (₱17.50 Res / ₱35.00 Comm)
+ * - 31 – 40 m³: tier3_rate per m³ (₱19.50 Res / ₱39.00 Comm)
+ * - 41 – 50 m³: tier4_rate per m³ (₱22.00 Res / ₱44.00 Comm)
+ * - 51+ m³    : tier5_rate per m³ (₱25.00 Res / ₱50.00 Comm)
  */
 export function calculateWaterTariff(
   usage: number,
@@ -263,83 +277,42 @@ export function calculateWaterTariff(
   customTariff?: WaterTariffConfig
 ): number {
   const consumption = Math.max(0, Number(usage) || 0);
-
-  if (consumption <= 0) {
-    return 0;
-  }
-
   const tariff = customTariff ? sanitizeWaterTariffConfig(customTariff) : getActiveTariffConfig();
   const isComm = classification === 'Commercial' || classification === 'COMM';
+  const blockCfg = isComm ? tariff.commercial : tariff.residential;
 
-  if (!isComm) {
-    const res = tariff.residential;
-    const baseRate = res.ratePerM3 ?? res.baseMinCharge ?? 10.00;
+  // 0 – 10 m³ flat minimum charge
+  let total = blockCfg.baseMinCharge;
+  let remaining = Math.max(0, consumption - 10);
+  if (remaining <= 0) return Math.round(total * 100) / 100;
 
-    // 1 - 10 m³ billed per cubic meter
-    const block0 = Math.min(consumption, 10);
-    let total = block0 * baseRate;
-    let remaining = consumption - block0;
-    if (remaining <= 0) return Math.round(total * 100) / 100;
+  // 11 – 20 m³
+  const block1 = Math.min(remaining, 10);
+  total += block1 * blockCfg.tier1_rate;
+  remaining -= block1;
+  if (remaining <= 0) return Math.round(total * 100) / 100;
 
-    // 11 - 20 m³
-    const block1 = Math.min(remaining, 10);
-    total += block1 * res.tier1_rate;
-    remaining -= block1;
-    if (remaining <= 0) return Math.round(total * 100) / 100;
+  // 21 – 30 m³
+  const block2 = Math.min(remaining, 10);
+  total += block2 * blockCfg.tier2_rate;
+  remaining -= block2;
+  if (remaining <= 0) return Math.round(total * 100) / 100;
 
-    // 21 - 30 m³
-    const block2 = Math.min(remaining, 10);
-    total += block2 * res.tier2_rate;
-    remaining -= block2;
-    if (remaining <= 0) return Math.round(total * 100) / 100;
+  // 31 – 40 m³
+  const block3 = Math.min(remaining, 10);
+  total += block3 * blockCfg.tier3_rate;
+  remaining -= block3;
+  if (remaining <= 0) return Math.round(total * 100) / 100;
 
-    // 31 - 40 m³
-    const block3 = Math.min(remaining, 10);
-    total += block3 * res.tier3_rate;
-    remaining -= block3;
-    if (remaining <= 0) return Math.round(total * 100) / 100;
+  // 41 – 50 m³
+  const block4 = Math.min(remaining, 10);
+  total += block4 * blockCfg.tier4_rate;
+  remaining -= block4;
+  if (remaining <= 0) return Math.round(total * 100) / 100;
 
-    // 41+ m³
-    total += remaining * res.tier4_rate;
-    return Math.round(total * 100) / 100;
-  } else {
-    const comm = tariff.commercial;
-    const baseRate = comm.ratePerM3 ?? comm.baseMinCharge ?? 25.00;
-
-    // 1 - 10 m³ billed per cubic meter
-    const block0 = Math.min(consumption, 10);
-    let total = block0 * baseRate;
-    let remaining = consumption - block0;
-    if (remaining <= 0) return Math.round(total * 100) / 100;
-
-    // 11 - 20 m³
-    const block1 = Math.min(remaining, 10);
-    total += block1 * comm.tier1_rate;
-    remaining -= block1;
-    if (remaining <= 0) return Math.round(total * 100) / 100;
-
-    // 21 - 30 m³
-    const block2 = Math.min(remaining, 10);
-    total += block2 * comm.tier2_rate;
-    remaining -= block2;
-    if (remaining <= 0) return Math.round(total * 100) / 100;
-
-    // 31 - 40 m³
-    const block3 = Math.min(remaining, 10);
-    total += block3 * comm.tier3_rate;
-    remaining -= block3;
-    if (remaining <= 0) return Math.round(total * 100) / 100;
-
-    // 41 - 50 m³
-    const block4 = Math.min(remaining, 10);
-    total += block4 * comm.tier4_rate;
-    remaining -= block4;
-    if (remaining <= 0) return Math.round(total * 100) / 100;
-
-    // 51+ m³
-    total += remaining * comm.tier5_rate;
-    return Math.round(total * 100) / 100;
-  }
+  // 51+ m³
+  total += remaining * blockCfg.tier5_rate;
+  return Math.round(total * 100) / 100;
 }
 
 /**
@@ -430,15 +403,11 @@ export function getReadingEffectiveBillAmount(
 ): number {
   if (!reading) return 0;
 
-  // Official TWD Rule: 0 m³ consumption ALWAYS yields ₱0.00 basic water charge regardless of cached fields
   const odoUsage = computeOdometerConsumption(
     (reading as any).previousReading,
     (reading as any).currentReading ?? (reading as any).presentReading,
     reading.consumption
   ).consumption;
-  if (odoUsage <= 0) {
-    return 0;
-  }
 
   const rawClass = reading.classification || fallbackClassification;
   const cls: 'Residential' | 'Commercial' =
@@ -446,7 +415,7 @@ export function getReadingEffectiveBillAmount(
 
   const activeTariff = getActiveTariffConfig();
 
-  // If this is an unpaid reading on/after the active tariff effective date (or unissued), enforce active tariff
+  // If this is an unpaid reading on/after the active tariff effective date (or unissued), enforce active LWUA tariff (0-10 m³ flat minimum + progressive excess tiers)
   if (shouldApplyActiveTariffToReading(reading, activeTariff)) {
     return calculateWaterTariff(odoUsage, cls, activeTariff);
   }
@@ -809,19 +778,15 @@ export function normalizeReadingToOfficialBaseline<
   const activeCfg = getActiveTariffConfig();
   const useActiveTariff = shouldApplyActiveTariffToReading(reading, activeCfg);
   const hasLockedBill =
-    m3 > 0 &&
     !useActiveTariff &&
     typeof reading.billAmount === 'number' &&
     !Number.isNaN(reading.billAmount) &&
-    reading.billAmount > 0;
+    reading.billAmount >= 0;
 
   const effectiveCfg = activeCfg;
-  const basic =
-    m3 <= 0
-      ? 0
-      : hasLockedBill
-        ? Math.round(reading.billAmount! * 100) / 100
-        : calculateWaterTariff(m3, cls, effectiveCfg);
+  const basic = hasLockedBill
+    ? Math.round(reading.billAmount! * 100) / 100
+    : calculateWaterTariff(m3, cls, effectiveCfg);
   const fTax =
     basic <= 0
       ? 0
@@ -956,28 +921,27 @@ export function getTariffBreakdown(
 ) {
   const consumption = Math.max(0, Number(usage) || 0);
   const isComm = classification === 'Commercial' || classification === 'COMM';
-  const tariff = customTariff || getActiveTariffConfig();
+  const tariff = customTariff ? sanitizeWaterTariffConfig(customTariff) : getActiveTariffConfig();
+  const blockCfg = isComm ? tariff.commercial : tariff.residential;
   const tiers: TariffTierBreakdown[] = [];
 
-  const baseRate = isComm
-    ? tariff.commercial.ratePerM3 ?? tariff.commercial.baseMinCharge ?? 25.00
-    : tariff.residential.ratePerM3 ?? tariff.residential.baseMinCharge ?? 10.00;
-  const tier1Rate = isComm ? tariff.commercial.tier1_rate : tariff.residential.tier1_rate;
-  const tier2Rate = isComm ? tariff.commercial.tier2_rate : tariff.residential.tier2_rate;
-  const tier3Rate = isComm ? tariff.commercial.tier3_rate : tariff.residential.tier3_rate;
-  const tier4Rate = isComm ? tariff.commercial.tier4_rate : tariff.residential.tier4_rate;
-  const tier5Rate = isComm ? tariff.commercial.tier5_rate : 0;
+  const baseMinCharge = blockCfg.baseMinCharge;
+  const tier1Rate = blockCfg.tier1_rate;
+  const tier2Rate = blockCfg.tier2_rate;
+  const tier3Rate = blockCfg.tier3_rate;
+  const tier4Rate = blockCfg.tier4_rate;
+  const tier5Rate = blockCfg.tier5_rate;
 
   const v0 = Math.min(consumption, 10);
   tiers.push({
     tierNumber: 1,
-    name: 'Baseline Block (1 – 10 m³)',
-    range: '1 – 10 m³',
+    name: 'Minimum Charge (0 – 10 m³)',
+    range: '0 – 10 m³',
     volumeUsed: v0,
-    ratePerM3: baseRate,
-    isFixed: false,
-    subtotal: Math.round(v0 * baseRate * 100) / 100,
-    isActive: consumption > 0,
+    ratePerM3: baseMinCharge,
+    isFixed: true,
+    subtotal: Math.round(baseMinCharge * 100) / 100,
+    isActive: true,
   });
 
   if (consumption > 10) {
@@ -1009,11 +973,11 @@ export function getTariffBreakdown(
   }
 
   if (consumption > 30) {
-    const v3 = Math.min(consumption - 30, isComm ? 10 : 99999);
+    const v3 = Math.min(consumption - 30, 10);
     tiers.push({
       tierNumber: 4,
-      name: isComm ? 'Tier 4 (31 – 40 m³)' : 'Tier 4 (31+ m³)',
-      range: isComm ? '31 – 40 m³' : '31+ m³',
+      name: 'Tier 4 (31 – 40 m³)',
+      range: '31 – 40 m³',
       volumeUsed: v3,
       ratePerM3: tier3Rate,
       isFixed: false,
@@ -1022,7 +986,7 @@ export function getTariffBreakdown(
     });
   }
 
-  if (isComm && consumption > 40) {
+  if (consumption > 40) {
     const v4 = Math.min(consumption - 40, 10);
     tiers.push({
       tierNumber: 5,
@@ -1036,7 +1000,7 @@ export function getTariffBreakdown(
     });
   }
 
-  if (isComm && consumption > 50) {
+  if (consumption > 50) {
     const v5 = consumption - 50;
     tiers.push({
       tierNumber: 6,
@@ -1057,13 +1021,13 @@ export function getTariffBreakdown(
   return {
     consumption,
     classification: isComm ? 'Commercial' : 'Residential',
-    ratePerM3: baseRate,
-    baseFixedCharge: Math.round(v0 * baseRate * 100) / 100,
+    ratePerM3: tier1Rate,
+    baseFixedCharge: Math.round(baseMinCharge * 100) / 100,
     totalBill: billAmount,
     franchiseTax,
     latePenalty,
     tiers,
-    explanation: `Tagoloan Water District ${isComm ? 'COMM' : 'RES'} Tariff (${tariff.resolutionNumber}): Net consumption of ${consumption} m³ @ ₱${baseRate.toFixed(2)}/m³ = ₱${billAmount.toFixed(2)} basic bill + ₱${franchiseTax.toFixed(2)} franchise tax (${(tariff.franchiseTaxRate * 100).toFixed(0)}%). Late penalty after due date: +₱${latePenalty.toFixed(2)} (${(tariff.latePaymentSurchargeRate * 100).toFixed(0)}%).`,
+    explanation: `Tagoloan Water District ${isComm ? 'COMM' : 'RES'} Tariff (${tariff.resolutionNumber}): Minimum charge ₱${baseMinCharge.toFixed(2)} (0–10 m³)${consumption > 10 ? ` + excess ${consumption - 10} m³ progressive tiers` : ''} = ₱${billAmount.toFixed(2)} basic bill + ₱${franchiseTax.toFixed(2)} franchise tax (${(tariff.franchiseTaxRate * 100).toFixed(0)}%). Late penalty after due date: +₱${latePenalty.toFixed(2)} (${(tariff.latePaymentSurchargeRate * 100).toFixed(0)}%).`,
   };
 }
 

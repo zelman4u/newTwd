@@ -37,13 +37,20 @@ import { Consumer, MeterReading, WaterMeter, Barangay, MeterReader, User } from 
 import {
   calculateWaterTariff,
   calculateFranchiseTax,
+  getActiveTariffConfig,
   getCanonicalBillSettlement,
-  getEffectiveRatePerM3,
   getReadingTotalAssessment
 } from '../../utils/tariffCalculator';
 import { SmartSearchBar } from '../common/SmartSearchBar';
 import { smartMatch } from '../../utils/smartSearch';
 import { computeOdometerConsumption, formatOdometerReading } from '../../utils/odometer';
+import {
+  OFFICIAL_GENERAL_MANAGER_NAME,
+  OFFICIAL_GENERAL_MANAGER_TITLE,
+  loadImageAsPngDataUrl,
+  printOfficialReportElement,
+} from '../../utils/receiptPdfGenerator';
+import { useToast } from '../../context/ToastContext';
 
 interface OfficialReportsGeneratorProps {
   consumers: Consumer[];
@@ -90,57 +97,9 @@ const FALLBACK_LOGO_URL = 'https://drive.google.com/thumbnail?id=1R8aOCfamLWF4BN
 const PH_SEAL_URL = 'https://upload.wikimedia.org/wikipedia/commons/thumb/8/84/Coat_of_arms_of_the_Philippines.svg/500px-Coat_of_arms_of_the_Philippines.svg.png';
 const PH_SEAL_FALLBACK = 'https://upload.wikimedia.org/wikipedia/commons/8/84/Coat_of_arms_of_the_Philippines.svg';
 
-// Robust helper to load image as Base64 Data URL for PDF embedding
-const getBase64Image = async (url: string, fallbackUrl?: string): Promise<string | null> => {
-  try {
-    const res = await fetch(url, { mode: 'cors' });
-    if (res.ok) {
-      const blob = await res.blob();
-      return await new Promise((resolve) => {
-        const reader = new FileReader();
-        reader.onloadend = () => resolve(reader.result as string);
-        reader.onerror = () => resolve(null);
-        reader.readAsDataURL(blob);
-      });
-    }
-  } catch {
-    // Fall through to Canvas method
-  }
-
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.onload = () => {
-      try {
-        const canvas = document.createElement('canvas');
-        canvas.width = img.naturalWidth || 200;
-        canvas.height = img.naturalHeight || 200;
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          ctx.drawImage(img, 0, 0);
-          const data = canvas.toDataURL('image/png');
-          resolve(data);
-          return;
-        }
-      } catch {
-        // Tainted canvas or error
-      }
-      if (fallbackUrl && fallbackUrl !== url) {
-        getBase64Image(fallbackUrl).then(resolve);
-      } else {
-        resolve(null);
-      }
-    };
-    img.onerror = () => {
-      if (fallbackUrl && fallbackUrl !== url) {
-        getBase64Image(fallbackUrl).then(resolve);
-      } else {
-        resolve(null);
-      }
-    };
-    img.src = url;
-  });
-};
+// Robust helper to load image as PNG Data URL for PDF embedding (with timeout & canvas rasterization)
+const getBase64Image = (url: string, fallbackUrl?: string): Promise<string | null> =>
+  loadImageAsPngDataUrl(url, fallbackUrl, 3500);
 
 export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> = ({
   consumers,
@@ -150,9 +109,11 @@ export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> =
   meterReaders = [],
   currentUser
 }) => {
+  const toast = useToast();
+  const currentCalendarYear = new Date().getFullYear();
   // Filter States
-  const [selectedYear, setSelectedYear] = useState<string>('2026');
-  const [selectedMonth, setSelectedMonth] = useState<string>('August');
+  const [selectedYear, setSelectedYear] = useState<string>(String(currentCalendarYear));
+  const [selectedMonth, setSelectedMonth] = useState<string>('All Months');
   const [selectedBarangay, setSelectedBarangay] = useState<string>('All');
   const [selectedConsumerType, setSelectedConsumerType] = useState<string>('All');
   const [selectedReader, setSelectedReader] = useState<string>('All');
@@ -160,7 +121,7 @@ export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> =
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [showPrintModal, setShowPrintModal] = useState<boolean>(false);
   const [printScope, setPrintScope] = useState<'single' | 'all'>('single');
-  const [previewTheme, setPreviewTheme] = useState<'dark' | 'paper'>('dark');
+  const [previewTheme, setPreviewTheme] = useState<'dark' | 'paper'>('paper');
   const [isGeneratingPdf, setIsGeneratingPdf] = useState<boolean>(false);
   const [isGeneratingAllPdf, setIsGeneratingAllPdf] = useState<boolean>(false);
 
@@ -190,7 +151,20 @@ export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> =
     'July', 'August', 'September', 'October', 'November', 'December'
   ];
 
-  const years = ['2026', '2025', '2024', '2023'];
+  const years = useMemo(() => {
+    const yearSet = new Set<number>([
+      currentCalendarYear + 1,
+      currentCalendarYear,
+      currentCalendarYear - 1,
+      currentCalendarYear - 2,
+      currentCalendarYear - 3,
+    ]);
+    readings.forEach(r => {
+      const m = /(20\d{2})/.exec(r.billingPeriod || r.readingDate || r.meterReaderDate || '');
+      if (m) yearSet.add(Number(m[1]));
+    });
+    return Array.from(yearSet).sort((a, b) => b - a).map(String);
+  }, [currentCalendarYear, readings]);
 
   // Extract unique barangay names
   const barangayNames = useMemo(() => {
@@ -200,12 +174,16 @@ export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> =
     return combined.sort();
   }, [barangays, consumers]);
 
-  // Extract unique meter reader names
+  // Extract unique real meter reader names strictly from registry & actual readings
   const readerNames = useMemo(() => {
-    const fromReaders = meterReaders.map(r => r.name);
-    const fromReadings = readings.map(r => r.meterReaderName).filter(Boolean);
-    const combined = Array.from(new Set([...fromReaders, ...fromReadings, 'MARCO POLO', 'JUAN DELA CRUZ', 'PEDRO SANTOS', 'Field Meter Officer']));
-    return combined.sort();
+    const fromReaders = meterReaders
+      .filter(r => r.employmentStatus !== 'inactive' && r.name)
+      .map(r => r.name.trim());
+    const fromReadings = readings
+      .filter(r => r.status !== 'cancelled' && r.meterReaderName)
+      .map(r => String(r.meterReaderName).trim())
+      .filter(Boolean);
+    return Array.from(new Set([...fromReaders, ...fromReadings])).sort();
   }, [meterReaders, readings]);
 
   // Helper to normalize barangay from reading or consumer
@@ -224,31 +202,80 @@ export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> =
     return 'Poblacion';
   };
 
-  // Helper to check billing period match
-  const matchesPeriod = (periodStr?: string, readDate?: string) => {
-    if (selectedMonth === 'All Months') {
-      if (selectedYear) {
-        return (periodStr && periodStr.includes(selectedYear)) || (readDate && readDate.includes(selectedYear));
+  // Helper to check a specific calendar year + 1-based month index against billingPeriod or readingDate
+  const matchesCalendarYearMonth = (yearNum: number, monthIdx1Based: number, periodStr?: string, readDate?: string): boolean => {
+    const yearStr = String(yearNum);
+    const monthName = months[monthIdx1Based] || '';
+    const shortMonth = monthName.slice(0, 3).toLowerCase();
+    const paddedMonth = monthIdx1Based < 10 ? `0${monthIdx1Based}` : `${monthIdx1Based}`;
+
+    if (periodStr) {
+      const lowerP = periodStr.toLowerCase();
+      if (lowerP.includes(yearStr) && (lowerP.includes(monthName.toLowerCase()) || new RegExp(`\\b${shortMonth}\\b`).test(lowerP))) {
+        return true;
       }
-      return true;
+      if (periodStr.includes(`${yearStr}-${paddedMonth}`)) {
+        return true;
+      }
     }
-    const targetPeriod = `${selectedMonth} ${selectedYear}`;
-    if (periodStr && periodStr.toLowerCase().includes(targetPeriod.toLowerCase())) return true;
     if (readDate) {
-      const monthIdx = months.indexOf(selectedMonth);
-      const paddedMonth = monthIdx < 10 ? `0${monthIdx}` : `${monthIdx}`;
-      return readDate.startsWith(`${selectedYear}-${paddedMonth}`) || readDate.includes(selectedYear);
+      const cleanDate = String(readDate).trim();
+      if (cleanDate.startsWith(`${yearStr}-${paddedMonth}`)) return true;
+      const parsed = new Date(cleanDate);
+      if (!Number.isNaN(parsed.getTime()) && parsed.getFullYear() === yearNum && parsed.getMonth() + 1 === monthIdx1Based) {
+        return true;
+      }
     }
-    return true;
+    return false;
   };
 
-  // Default Meter Reader Zone Assignments
-  const readerAssignmentMap: Record<string, string[]> = useMemo(() => ({
-    'MARCO POLO': ['Poblacion', 'Baluarte', 'Natumolan'],
-    'JUAN DELA CRUZ': ['Sta. Ana', 'Sta. Cruz', 'Mohon'],
-    'PEDRO SANTOS': ['Casinglot', 'Sugbongcogon', 'Gracia'],
-    'Field Meter Officer': ['Poblacion']
-  }), []);
+  // Helper to check billing period match strictly against selectedYear & selectedMonth
+  const matchesPeriod = (periodStr?: string, readDate?: string) => {
+    if (selectedMonth === 'All Months') {
+      if (!selectedYear) return true;
+      if (periodStr && periodStr.includes(selectedYear)) return true;
+      if (readDate) {
+        if (String(readDate).includes(selectedYear)) return true;
+        const parsed = new Date(readDate);
+        if (!Number.isNaN(parsed.getTime()) && String(parsed.getFullYear()) === selectedYear) return true;
+      }
+      return false;
+    }
+    const monthIdx = months.indexOf(selectedMonth);
+    if (monthIdx < 1) return false;
+    return matchesCalendarYearMonth(Number(selectedYear), monthIdx, periodStr, readDate);
+  };
+
+  // Dynamic Meter Reader Zone Assignments derived from real MeterReader registry and actual field readings
+  const readerAssignmentMap: Record<string, string[]> = useMemo(() => {
+    const map: Record<string, Set<string>> = {};
+    const addArea = (readerName: string, rawArea?: string) => {
+      const cleanName = (readerName || '').trim();
+      const cleanArea = (rawArea || '').trim();
+      if (!cleanName || !cleanArea) return;
+      if (!map[cleanName]) map[cleanName] = new Set();
+      const matchedBrgy = barangayNames.find(b => cleanArea.toLowerCase().includes(b.toLowerCase()));
+      map[cleanName].add(matchedBrgy || cleanArea);
+    };
+
+    meterReaders.forEach(mr => {
+      if (!mr.name || mr.employmentStatus === 'inactive') return;
+      (mr.assignedRoutes || []).forEach(route => addArea(mr.name, route));
+      if (mr.targetRoute) addArea(mr.name, mr.targetRoute);
+      if (mr.zone) addArea(mr.name, mr.zone);
+    });
+
+    readings.forEach(r => {
+      if (r.status === 'cancelled' || !r.meterReaderName) return;
+      addArea(r.meterReaderName, getRecordBarangay(r));
+    });
+
+    const result: Record<string, string[]> = {};
+    Object.entries(map).forEach(([k, v]) => {
+      result[k] = Array.from(v);
+    });
+    return result;
+  }, [meterReaders, readings, barangayNames]);
 
   // Helper to get reader for a given barangay
   const getAssignedReaderForBarangay = (brgy: string): string => {
@@ -257,13 +284,14 @@ export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> =
         return rName;
       }
     }
-    return 'MARCO POLO';
+    return 'Unassigned';
   };
 
   // Process and Aggregate Data by Barangay & Classification Hierarchy
   const aggregatedData = useMemo(() => {
-    // 1. Filter raw readings according to period, reader, and status
+    // 1. Filter raw readings according to period, reader, and active (non-cancelled) status
     const periodReadings = readings.filter(r => {
+      if (r.status === 'cancelled') return false;
       const matchesP = matchesPeriod(r.billingPeriod, r.readingDate || r.meterReaderDate);
       const matchesR = selectedReader === 'All' || (r.meterReaderName && r.meterReaderName.toLowerCase() === selectedReader.toLowerCase());
       const brgy = getRecordBarangay(r);
@@ -341,11 +369,25 @@ export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> =
       }
     });
 
-    // Map consumers to barangays
+    // Map active/issued consumers to barangays (exclude archived & unissued pending applications)
     consumers.forEach(c => {
+      const cStatus = String(c.status || '').toLowerCase();
+      const acc = (c.accountNumber || '').trim().toUpperCase();
+      if (
+        !acc ||
+        acc.startsWith('PENDING') ||
+        cStatus === 'archived' ||
+        cStatus === 'pending_approval' ||
+        cStatus === 'pending_installation' ||
+        cStatus === 'installation_not_scheduled' ||
+        cStatus === 'pending'
+      ) {
+        return;
+      }
       const bName = getRecordBarangay(c);
       if (brgyMap[bName]) {
         const type = c.consumerType || 'Residential';
+        if (selectedConsumerType !== 'All' && type.toLowerCase() !== selectedConsumerType.toLowerCase()) return;
         if (type === 'Commercial') brgyMap[bName].commercialConsumers += 1;
         else if (type.toLowerCase().includes('gov') || type.toLowerCase().includes('inst')) brgyMap[bName].governmentConsumers += 1;
         else brgyMap[bName].residentialConsumers += 1;
@@ -421,7 +463,7 @@ export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> =
         pendingAmount: pendingAmt,
         paymentStatus: settlement.paymentStatus,
         readingStatus: r.status,
-        readingDate: r.readingDate || r.meterReaderDate || '2026-08-03',
+        readingDate: r.readingDate || r.meterReaderDate || '',
         reader: r.meterReaderName || brgyMap[bName].assignedReader,
         isAbnormal
       });
@@ -493,10 +535,10 @@ export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> =
     }> = {};
 
     readerNames.forEach(rName => {
-      const assigned = readerAssignmentMap[rName] || ['Poblacion', 'Baluarte'];
+      const assigned = readerAssignmentMap[rName] || [];
       map[rName] = {
         name: rName,
-        assignedAreas: assigned,
+        assignedAreas: assigned.length > 0 ? assigned : ['Unassigned Zone'],
         readingSchedule: `1st – 5th of ${selectedMonth}`,
         totalAssigned: 0,
         totalRead: 0,
@@ -505,13 +547,29 @@ export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> =
         totalBilled: 0,
         totalCollected: 0,
         totalPending: 0,
-        onTimeRate: 99.2,
-        status: 'COMPLETED'
+        onTimeRate: 0,
+        status: 'PENDING DISPATCH'
       };
     });
 
-    // Populate counts
+    // Populate counts from active readable connections only
     consumers.forEach(c => {
+      const cStatus = String(c.status || '').toLowerCase();
+      const acc = (c.accountNumber || '').trim().toUpperCase();
+      if (
+        !acc ||
+        acc.startsWith('PENDING') ||
+        cStatus === 'archived' ||
+        cStatus === 'inactive' ||
+        cStatus === 'disconnected' ||
+        cStatus === 'blocked' ||
+        cStatus === 'pending_approval' ||
+        cStatus === 'pending_installation' ||
+        cStatus === 'installation_not_scheduled' ||
+        cStatus === 'pending'
+      ) {
+        return;
+      }
       const bName = getRecordBarangay(c);
       Object.values(map).forEach(rObj => {
         if (rObj.assignedAreas.some(a => a.toLowerCase() === bName.toLowerCase())) {
@@ -521,22 +579,26 @@ export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> =
     });
 
     aggregatedData.periodReadings.forEach(rdg => {
-      const rName = rdg.meterReaderName || 'MARCO POLO';
+      const brgy = getRecordBarangay(rdg);
+      const rName = (rdg.meterReaderName || '').trim() || getAssignedReaderForBarangay(brgy) || 'Unassigned';
       if (!map[rName]) {
         map[rName] = {
           name: rName,
-          assignedAreas: ['Poblacion'],
+          assignedAreas: [brgy],
           readingSchedule: `1st – 5th of ${selectedMonth}`,
-          totalAssigned: 10,
+          totalAssigned: 0,
           totalRead: 0,
           pendingRead: 0,
           totalM3: 0,
           totalBilled: 0,
           totalCollected: 0,
           totalPending: 0,
-          onTimeRate: 100,
-          status: 'COMPLETED'
+          onTimeRate: 0,
+          status: 'PENDING DISPATCH'
         };
+      } else if (!map[rName].assignedAreas.includes(brgy)) {
+        map[rName].assignedAreas = map[rName].assignedAreas.filter(a => a !== 'Unassigned Zone');
+        map[rName].assignedAreas.push(brgy);
       }
       const m3 = Math.max(0, Number(rdg.consumption) || 0);
       const settlement = getCanonicalBillSettlement(rdg, rdg.classification === 'Commercial' ? 'Commercial' : 'Residential');
@@ -553,6 +615,9 @@ export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> =
 
     Object.values(map).forEach(r => {
       r.pendingRead = Math.max(0, r.totalAssigned - r.totalRead);
+      r.onTimeRate = r.totalAssigned > 0
+        ? Math.min(100, Number(((r.totalRead / r.totalAssigned) * 100).toFixed(1)))
+        : (r.totalRead > 0 ? 100 : 0);
       if (r.pendingRead === 0 && r.totalRead > 0) {
         r.status = '100% COMPLETED';
       } else if (r.totalRead > 0) {
@@ -568,21 +633,27 @@ export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> =
     });
   }, [readerNames, consumers, aggregatedData.periodReadings, selectedReader, selectedMonth, readerAssignmentMap]);
 
-  // 1. UNREAD METERS COMPUTATION
+  // 1. UNREAD METERS COMPUTATION (Active/readable issued accounts only — no synthetic obstacle stories)
   const unreadMetersData = useMemo(() => {
     const readAccountSet = new Set(
       aggregatedData.periodReadings.map(r => (r.accountNumber || '').trim().toUpperCase())
     );
 
-    const obstacleReasons = [
-      'Gate Locked / Guard Dog - 1st Notice Issued',
-      'Flooded / Meter Well Submerged after Monsoon',
-      'Customer Away / Callback Scheduled with Barangay',
-      'Inaccessible / Ongoing Drainage Excavation',
-      'Premises Vacant / Key with Caretaker',
-      'Overgrown Foliage / Meter Well Obstructed',
-      'Reader Scheduled on Shift 2 Inspection'
-    ];
+    // Precompute historical average m³ and last reading date per account from real readings
+    const accHistoryMap = new Map<string, { sumM3: number; count: number; lastDateMs: number }>();
+    readings.forEach(r => {
+      if (r.status === 'cancelled') return;
+      const acc = (r.accountNumber || '').trim().toUpperCase();
+      if (!acc) return;
+      const prev = accHistoryMap.get(acc) || { sumM3: 0, count: 0, lastDateMs: 0 };
+      const m3 = Math.max(0, Number(r.consumption) || 0);
+      const dt = new Date(r.readingDate || r.meterReaderDate || 0).getTime();
+      accHistoryMap.set(acc, {
+        sumM3: prev.sumM3 + m3,
+        count: prev.count + 1,
+        lastDateMs: !Number.isNaN(dt) && dt > prev.lastDateMs ? dt : prev.lastDateMs,
+      });
+    });
 
     const unreadList: Array<{
       accountNumber: string;
@@ -600,11 +671,29 @@ export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> =
       actionRequired: string;
     }> = [];
 
-    let seed = 1;
+    const nowDate = new Date();
+    const cycleDayOfMonth = nowDate.getDate();
+
     consumers.forEach(c => {
-      if (c.status === 'archived' || c.status === 'inactive') return;
+      const cStatus = String(c.status || '').toLowerCase();
       const acc = (c.accountNumber || '').trim().toUpperCase();
-      if (!acc || !readAccountSet.has(acc)) {
+      if (
+        !acc ||
+        acc.startsWith('PENDING') ||
+        c.isDisconnected ||
+        cStatus === 'archived' ||
+        cStatus === 'inactive' ||
+        cStatus === 'disconnected' ||
+        cStatus === 'blocked' ||
+        cStatus === 'pending_approval' ||
+        cStatus === 'pending_installation' ||
+        cStatus === 'installation_not_scheduled' ||
+        cStatus === 'pending'
+      ) {
+        return;
+      }
+
+      if (!readAccountSet.has(acc)) {
         const brgy = getRecordBarangay(c);
         if (selectedBarangay !== 'All' && brgy.toLowerCase() !== selectedBarangay.toLowerCase()) return;
         const cType = c.consumerType || 'Residential';
@@ -612,18 +701,24 @@ export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> =
         const reader = getAssignedReaderForBarangay(brgy);
         if (selectedReader !== 'All' && reader.toLowerCase() !== selectedReader.toLowerCase()) return;
 
-        const estM3 = cType === 'Commercial' ? 38.0 : 19.5;
+        const hist = accHistoryMap.get(acc);
+        const estM3 = hist && hist.count > 0
+          ? Math.max(10, Math.round((hist.sumM3 / hist.count) * 10) / 10)
+          : (cType === 'Commercial' ? 20.0 : 10.0);
         const estBasic = calculateWaterTariff(estM3, cType === 'Commercial' ? 'Commercial' : 'Residential');
         const estBill = Math.round((estBasic + calculateFranchiseTax(estBasic)) * 100) / 100;
-        const expColl = Math.round(estBill * 0.95);
-        const reason = obstacleReasons[(seed * 7) % obstacleReasons.length];
-        const days = 3 + (seed % 4);
-        seed++;
+        const expColl = Math.round(estBill * 0.95 * 100) / 100;
+
+        let days = cycleDayOfMonth;
+        if (hist && hist.lastDateMs > 0) {
+          const daysSinceLast = Math.floor((Date.now() - hist.lastDateMs) / 86400000);
+          days = Math.max(0, daysSinceLast > 30 ? daysSinceLast - 30 : cycleDayOfMonth);
+        }
 
         unreadList.push({
-          accountNumber: c.accountNumber || 'PENDING',
+          accountNumber: c.accountNumber,
           consumerName: c.name,
-          meterNumber: c.meterNumber || 'MT-UNREAD',
+          meterNumber: c.meterNumber || 'Unassigned Meter',
           address: c.address || `${brgy}, Tagoloan`,
           barangay: brgy,
           consumerType: cType,
@@ -632,7 +727,7 @@ export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> =
           estimatedM3: estM3,
           estimatedBilledAmount: estBill,
           expectedCollectedAmount: expColl,
-          reasonObstacle: reason,
+          reasonObstacle: 'Pending Field Reading — Not Yet Inspected This Cycle',
           actionRequired: days > 5 ? 'Urgent Special Dispatch' : 'Route Re-inspection'
         });
       }
@@ -649,9 +744,9 @@ export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> =
       totalEstimatedBilled,
       totalExpectedCollected
     };
-  }, [consumers, aggregatedData.periodReadings, selectedBarangay, selectedConsumerType, selectedReader]);
+  }, [consumers, readings, aggregatedData.periodReadings, selectedBarangay, selectedConsumerType, selectedReader, readerAssignmentMap]);
 
-  // 2. DAILY READING ACCOMPLISHMENT COMPUTATION
+  // 2. DAILY READING ACCOMPLISHMENT COMPUTATION (Strictly from real recorded readings)
   const dailyAccomplishmentData = useMemo(() => {
     const dayMap: Record<string, {
       date: string;
@@ -668,14 +763,10 @@ export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> =
       status: string;
     }> = {};
 
-    const baseDates = [
-      '2026-08-01', '2026-08-02', '2026-08-03', '2026-08-04', '2026-08-05'
-    ];
-
     aggregatedData.periodReadings.forEach(r => {
-      const rawDate = r.readingDate || r.meterReaderDate || baseDates[0];
-      const dateKey = rawDate.split('T')[0];
-      const readerName = r.meterReaderName || getAssignedReaderForBarangay(getRecordBarangay(r));
+      const rawDate = r.readingDate || r.meterReaderDate || 'Unrecorded Date';
+      const dateKey = rawDate.includes('T') ? rawDate.split('T')[0] : rawDate;
+      const readerName = (r.meterReaderName || '').trim() || getAssignedReaderForBarangay(getRecordBarangay(r));
       const groupKey = `${dateKey}_${readerName}`;
 
       if (!dayMap[groupKey]) {
@@ -712,33 +803,12 @@ export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> =
       }
       dayMap[groupKey].totalM3 += m3;
       dayMap[groupKey].totalBilled += bAmt;
-      dayMap[groupKey].expectedCollected += Math.round(bAmt * 0.95);
+      dayMap[groupKey].expectedCollected += Math.round(bAmt * 0.95 * 100) / 100;
     });
-
-    if (Object.keys(dayMap).length === 0) {
-      readerNames.forEach((rName, idx) => {
-        const d = baseDates[idx % baseDates.length];
-        const key = `${d}_${rName}`;
-        dayMap[key] = {
-          date: d,
-          reader: rName,
-          routes: readerAssignmentMap[rName] || ['Poblacion'],
-          targetQuota: 25,
-          actualRead: 24,
-          normalRead: 23,
-          flaggedAnomalies: 1,
-          totalM3: 512,
-          totalBilled: 16840,
-          expectedCollected: 15998,
-          accomplishmentRate: 96.0,
-          status: '96% ACCOMPLISHED'
-        };
-      });
-    }
 
     const dayList = Object.values(dayMap).map(d => {
       const quota = Math.max(d.targetQuota, d.actualRead);
-      const rate = Number(((d.actualRead / quota) * 100).toFixed(1));
+      const rate = quota > 0 ? Number(((d.actualRead / quota) * 100).toFixed(1)) : 0;
       d.targetQuota = quota;
       d.accomplishmentRate = rate;
       d.status = rate >= 100 ? '100% COMPLETED' : rate >= 90 ? `${rate}% TARGET MET` : `${rate}% IN PROGRESS`;
@@ -747,7 +817,7 @@ export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> =
 
     const totalTarget = dayList.reduce((acc, d) => acc + d.targetQuota, 0);
     const totalAccomplished = dayList.reduce((acc, d) => acc + d.actualRead, 0);
-    const overallRate = totalTarget > 0 ? Number(((totalAccomplished / totalTarget) * 100).toFixed(1)) : 100;
+    const overallRate = totalTarget > 0 ? Number(((totalAccomplished / totalTarget) * 100).toFixed(1)) : 0;
     const totalM3 = dayList.reduce((acc, d) => acc + d.totalM3, 0);
     const overallBilled = dayList.reduce((acc, d) => acc + d.totalBilled, 0);
     const overallExpectedCollected = dayList.reduce((acc, d) => acc + d.expectedCollected, 0);
@@ -761,18 +831,69 @@ export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> =
       overallBilled,
       overallExpectedCollected
     };
-  }, [aggregatedData.periodReadings, readerNames, readerAssignmentMap]);
+  }, [aggregatedData.periodReadings, readerAssignmentMap]);
 
-  // 3. CONSUMPTION & TREND REPORT COMPUTATION
+  // 3. CONSUMPTION & TREND REPORT COMPUTATION (Real Prior-Period Comparison)
   const consumptionTrendData = useMemo(() => {
     const currentM3 = aggregatedData.grandTotals.totalM3;
     const activeAccounts = Math.max(1, aggregatedData.grandTotals.totalConsumers);
     const avgPerAccount = Number((currentM3 / activeAccounts).toFixed(1));
 
-    const prevMonth1M3 = Math.round(currentM3 * 0.968);
-    const prevMonth2M3 = Math.round(currentM3 * 0.945);
-    const momChangeM3 = currentM3 - prevMonth1M3;
-    const momChangePercent = Number(((momChangeM3 / Math.max(1, prevMonth1M3)) * 100).toFixed(1));
+    // Compute real prior period volume per barangay and district-wide
+    const selYearNum = Number(selectedYear) || currentCalendarYear;
+    const selMonthIdx = selectedMonth !== 'All Months' ? months.indexOf(selectedMonth) : -1;
+    const prevYearNum = selMonthIdx === 1 ? selYearNum - 1 : selYearNum;
+    const prevMonthIdx = selMonthIdx > 1 ? selMonthIdx - 1 : (selMonthIdx === 1 ? 12 : -1);
+
+    const prevByBrgy: Record<string, number> = {};
+    let prevMonth1M3 = 0;
+
+    readings.forEach(r => {
+      if (r.status === 'cancelled') return;
+      const matchesR = selectedReader === 'All' || (r.meterReaderName && r.meterReaderName.toLowerCase() === selectedReader.toLowerCase());
+      if (!matchesR) return;
+      const brgy = getRecordBarangay(r);
+      if (selectedBarangay !== 'All' && brgy.toLowerCase() !== selectedBarangay.toLowerCase()) return;
+      const cType = r.classification || (consumers.find(c => c.accountNumber === r.accountNumber)?.consumerType) || 'Residential';
+      if (selectedConsumerType !== 'All' && cType.toLowerCase() !== selectedConsumerType.toLowerCase()) return;
+
+      const isPriorMatch = prevMonthIdx > 0
+        ? matchesCalendarYearMonth(prevYearNum, prevMonthIdx, r.billingPeriod, r.readingDate || r.meterReaderDate)
+        : Boolean(
+            (r.billingPeriod && r.billingPeriod.includes(String(selYearNum - 1))) ||
+            (r.readingDate && String(r.readingDate).includes(String(selYearNum - 1)))
+          );
+      if (!isPriorMatch) return;
+
+      const m3 = Math.max(0, Number(r.consumption) || 0);
+      prevMonth1M3 += m3;
+      prevByBrgy[brgy] = (prevByBrgy[brgy] || 0) + m3;
+    });
+
+    const formatTrend = (curr: number, prev: number): { momPct: number | null; label: string } => {
+      if (prev <= 0) {
+        return { momPct: null, label: curr > 0 ? 'Baseline Cycle' : '—' };
+      }
+      const pct = Number((((curr - prev) / prev) * 100).toFixed(1));
+      const sign = pct > 0 ? '+' : '';
+      const dir = pct > 0.5 ? 'Expanding' : pct < -0.5 ? 'Declining' : 'Stable';
+      return { momPct: pct, label: `${sign}${pct}% (${dir})` };
+    };
+
+    const barangayTrendMap: Record<string, { prevM3: number; momPct: number | null; label: string }> = {};
+    aggregatedData.barangayList.forEach(b => {
+      const prev = prevByBrgy[b.barangay] || 0;
+      barangayTrendMap[b.barangay] = { prevM3: prev, ...formatTrend(b.totalM3, prev) };
+    });
+
+    const hasPriorData = prevMonth1M3 > 0;
+    const momChangeM3 = hasPriorData ? currentM3 - prevMonth1M3 : 0;
+    const momChangePercent = hasPriorData
+      ? Number(((momChangeM3 / prevMonth1M3) * 100).toFixed(1))
+      : 0;
+    const momLabel = hasPriorData
+      ? `${momChangePercent > 0 ? '+' : ''}${momChangePercent}% ${selMonthIdx > 0 ? 'MoM' : 'YoY'}`
+      : 'Baseline Cycle';
 
     let lifelineCount = 0;
     let normalCount = 0;
@@ -789,30 +910,33 @@ export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> =
 
     const totalReadCount = Math.max(1, aggregatedData.periodReadings.length);
     const overallBilled = aggregatedData.grandTotals.totalBilled;
-    const expectedCollected = Math.round(overallBilled * 0.95);
+    const expectedCollected = Math.round(overallBilled * 0.95 * 100) / 100;
 
     return {
       currentM3,
       prevMonth1M3,
-      prevMonth2M3,
+      hasPriorData,
       momChangeM3,
       momChangePercent,
+      momLabel,
+      barangayTrendMap,
       avgPerAccount,
       lifelineCount,
-      lifelinePct: Number(((lifelineCount / totalReadCount) * 100).toFixed(1)),
+      lifelinePct: aggregatedData.periodReadings.length > 0 ? Number(((lifelineCount / totalReadCount) * 100).toFixed(1)) : 0,
       normalCount,
-      normalPct: Number(((normalCount / totalReadCount) * 100).toFixed(1)),
+      normalPct: aggregatedData.periodReadings.length > 0 ? Number(((normalCount / totalReadCount) * 100).toFixed(1)) : 0,
       highCount,
-      highPct: Number(((highCount / totalReadCount) * 100).toFixed(1)),
+      highPct: aggregatedData.periodReadings.length > 0 ? Number(((highCount / totalReadCount) * 100).toFixed(1)) : 0,
       intensiveCount,
-      intensivePct: Number(((intensiveCount / totalReadCount) * 100).toFixed(1)),
+      intensivePct: aggregatedData.periodReadings.length > 0 ? Number(((intensiveCount / totalReadCount) * 100).toFixed(1)) : 0,
       overallBilled,
       expectedCollected
     };
-  }, [aggregatedData]);
+  }, [aggregatedData, readings, consumers, selectedYear, selectedMonth, selectedBarangay, selectedConsumerType, selectedReader, currentCalendarYear]);
 
-  // 4. BILLING EXPORT & PREPARATION LEDGER COMPUTATION
+  // 4. BILLING EXPORT & PREPARATION LEDGER COMPUTATION (Official LWUA Progressive Tariff & Non-Double-Counted Arrears)
   const billingPrepData = useMemo(() => {
+    const tariffCfg = getActiveTariffConfig();
     const list = aggregatedData.periodReadings.map((r, idx) => {
       const odo = computeOdometerConsumption(
         r.previousReading ?? 0,
@@ -822,17 +946,17 @@ export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> =
       const m3 = odo.consumption;
       const cType = r.classification || 'Residential';
       const normClass: 'Residential' | 'Commercial' = cType === 'Commercial' ? 'Commercial' : 'Residential';
-      const ratePerM3 = getEffectiveRatePerM3(normClass);
-      const baseCharge = Math.round(Math.min(m3, 10) * ratePerM3 * 100) / 100;
-      const fullTariff = calculateWaterTariff(m3, normClass);
-      const commodityCharge = Math.max(0, Math.round((fullTariff - baseCharge) * 100) / 100);
-      const franchiseFee = calculateFranchiseTax(fullTariff);
-      const currentBilled = Math.round((fullTariff + franchiseFee) * 100) / 100;
+      const assessment = getReadingTotalAssessment(r, normClass);
+      const minCharge = normClass === 'Commercial' ? tariffCfg.commercial.baseMinCharge : tariffCfg.residential.baseMinCharge;
+      const baseCharge = Math.round(Math.min(assessment.basicCharge, minCharge) * 100) / 100;
+      const commodityCharge = Math.max(0, Math.round((assessment.basicCharge - baseCharge) * 100) / 100);
+      const franchiseFee = assessment.franchiseTax;
+      const currentBilled = Math.round((assessment.basicCharge + assessment.franchiseTax) * 100) / 100;
       
       const consumer = consumers.find(c => c.accountNumber === r.accountNumber);
-      const priorArrears = consumer?.outstandingBalance || 0;
-      const netPayable = currentBilled + priorArrears;
-      const dueDate = r.dueDate || `${selectedYear}-08-20`;
+      const priorArrears = assessment.arrears;
+      const netPayable = assessment.totalBeforeDue;
+      const dueDate = r.dueDate || '—';
 
       return {
         itemNo: idx + 1,
@@ -856,10 +980,10 @@ export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> =
       };
     });
 
-    const totalCurrentBilled = list.reduce((acc, item) => acc + item.currentBilled, 0);
-    const totalPriorArrears = list.reduce((acc, item) => acc + item.priorArrears, 0);
-    const grossTotalPayable = list.reduce((acc, item) => acc + item.netPayable, 0);
-    const expectedCollectedAmount = Math.round(totalCurrentBilled * 0.95 + totalPriorArrears * 0.60);
+    const totalCurrentBilled = Math.round(list.reduce((acc, item) => acc + item.currentBilled, 0) * 100) / 100;
+    const totalPriorArrears = Math.round(list.reduce((acc, item) => acc + item.priorArrears, 0) * 100) / 100;
+    const grossTotalPayable = Math.round(list.reduce((acc, item) => acc + item.netPayable, 0) * 100) / 100;
+    const expectedCollectedAmount = Math.round((totalCurrentBilled * 0.95 + totalPriorArrears * 0.60) * 100) / 100;
 
     return {
       list,
@@ -870,7 +994,7 @@ export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> =
       expectedCollectedAmount,
       realizationTargetPct: 95.0
     };
-  }, [aggregatedData.periodReadings, consumers, selectedYear]);
+  }, [aggregatedData.periodReadings, consumers]);
 
   // Helper to export Billing Preparation Ledger to CSV
   const handleExportBillingCSV = () => {
@@ -1013,7 +1137,7 @@ export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> =
   };
 
   // Build autoTable headers & rows for any ReportCategory (shared by Single PDF & All-Reports PDF)
-  const buildPdfTableSpec = (targetCategory: ReportCategory): { tableHeaders: string[][]; tableRows: any[][] } => {
+  const buildPdfTableSpec = (targetCategory: ReportCategory): { tableHeaders: string[][]; tableRows: any[][]; hasTotalRow: boolean } => {
     const colRate = aggregatedData.grandTotals.totalBilled > 0
       ? ((aggregatedData.grandTotals.totalCollected / aggregatedData.grandTotals.totalBilled) * 100).toFixed(1)
       : '100.0';
@@ -1050,7 +1174,7 @@ export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> =
         `PHP ${dailyAccomplishmentData.overallExpectedCollected.toLocaleString('en-US', { minimumFractionDigits: 2 })}`,
         `${dailyAccomplishmentData.overallRate}% TARGET MET`
       ]);
-      return { tableHeaders, tableRows };
+      return { tableHeaders, tableRows, hasTotalRow: true };
     }
 
     if (targetCategory === 'unread_meter') {
@@ -1085,7 +1209,7 @@ export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> =
         `PHP ${unreadMetersData.totalExpectedCollected.toLocaleString('en-US', { minimumFractionDigits: 2 })}`,
         'PRIORITY CLEARANCE'
       ]);
-      return { tableHeaders, tableRows };
+      return { tableHeaders, tableRows, hasTotalRow: true };
     }
 
     if (targetCategory === 'consumption_trend') {
@@ -1103,7 +1227,7 @@ export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> =
           `${b.totalM3.toLocaleString()} m³`,
           b.totalConsumers.toLocaleString(),
           `${avg} m³`,
-          '+3.1% (Expanding)',
+          consumptionTrendData.barangayTrendMap[b.barangay]?.label || 'Baseline Cycle',
           `PHP ${b.totalBilled.toLocaleString('en-US', { minimumFractionDigits: 2 })}`,
           `PHP ${exp.toLocaleString('en-US', { minimumFractionDigits: 2 })}`
         ];
@@ -1116,11 +1240,11 @@ export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> =
         `${aggregatedData.grandTotals.totalM3.toLocaleString()} m³`,
         `${aggregatedData.grandTotals.totalConsumers.toLocaleString()} Accounts`,
         `${(aggregatedData.grandTotals.totalM3 / Math.max(1, aggregatedData.grandTotals.totalConsumers)).toFixed(1)} m³`,
-        `+${consumptionTrendData.momChangePercent}% MoM`,
+        consumptionTrendData.momLabel,
         `PHP ${aggregatedData.grandTotals.totalBilled.toLocaleString('en-US', { minimumFractionDigits: 2 })}`,
         `PHP ${Math.round(aggregatedData.grandTotals.totalBilled * 0.95).toLocaleString('en-US', { minimumFractionDigits: 2 })}`
       ]);
-      return { tableHeaders, tableRows };
+      return { tableHeaders, tableRows, hasTotalRow: true };
     }
 
     if (targetCategory === 'billing_prep') {
@@ -1163,7 +1287,7 @@ export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> =
         `PHP ${billingPrepData.grossTotalPayable.toLocaleString('en-US', { minimumFractionDigits: 2 })}`,
         `EXP: PHP ${billingPrepData.expectedCollectedAmount.toLocaleString('en-US', { minimumFractionDigits: 2 })}`
       ]);
-      return { tableHeaders, tableRows };
+      return { tableHeaders, tableRows, hasTotalRow: true };
     }
 
     if (targetCategory === 'consolidated_master') {
@@ -1197,7 +1321,7 @@ export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> =
         `PHP ${aggregatedData.grandTotals.arrears.toLocaleString('en-US', { minimumFractionDigits: 2 })}`,
         `${colRate}%`
       ]);
-      return { tableHeaders, tableRows };
+      return { tableHeaders, tableRows, hasTotalRow: true };
     }
 
     if (targetCategory === 'consumption') {
@@ -1223,7 +1347,7 @@ export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> =
         `${aggregatedData.grandTotals.totalM3.toLocaleString()} m³`,
         `${(aggregatedData.grandTotals.totalM3 / Math.max(1, aggregatedData.grandTotals.totalConsumers)).toFixed(1)} m³`
       ]);
-      return { tableHeaders, tableRows };
+      return { tableHeaders, tableRows, hasTotalRow: true };
     }
 
     if (targetCategory === 'collection') {
@@ -1247,7 +1371,7 @@ export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> =
         `PHP ${aggregatedData.grandTotals.totalPending.toLocaleString('en-US', { minimumFractionDigits: 2 })}`,
         `${colRate}%`
       ]);
-      return { tableHeaders, tableRows };
+      return { tableHeaders, tableRows, hasTotalRow: true };
     }
 
     if (targetCategory === 'summary_matrix') {
@@ -1271,7 +1395,7 @@ export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> =
         `PHP ${aggregatedData.grandTotals.arrears.toLocaleString('en-US', { minimumFractionDigits: 2 })}`,
         `${colRate}%`
       ]);
-      return { tableHeaders, tableRows };
+      return { tableHeaders, tableRows, hasTotalRow: true };
     }
 
     if (targetCategory === 'meter_reader_perf') {
@@ -1287,7 +1411,7 @@ export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> =
         `${r.onTimeRate}%`,
         r.status
       ]);
-      return { tableHeaders, tableRows };
+      return { tableHeaders, tableRows, hasTotalRow: false };
     }
 
     // Detailed Account Listing for Billing / Pending AR / Arrears / Barangay Performance / Abnormal
@@ -1305,6 +1429,15 @@ export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> =
       flatAccounts = flatAccounts.filter(a => a.pendingAmount > 0 || a.paymentStatus !== 'paid');
     }
 
+    if (searchQuery) {
+      const q = searchQuery.toLowerCase().trim();
+      flatAccounts = flatAccounts.filter(a =>
+        (a.accountNumber || '').toLowerCase().includes(q) ||
+        (a.consumerName || '').toLowerCase().includes(q) ||
+        (a.barangay || '').toLowerCase().includes(q)
+      );
+    }
+
     const tableRows: any[][] = flatAccounts.map(a => [
       a.accountNumber,
       a.consumerName,
@@ -1319,9 +1452,28 @@ export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> =
 
     if (tableRows.length === 0) {
       tableRows.push(['N/A', 'No records match the active filter criteria', selectedBarangay, 'All', '0 m³', 'PHP 0.00', 'PHP 0.00', 'PHP 0.00', 'CLEARED']);
+      return { tableHeaders, tableRows, hasTotalRow: false };
     }
 
-    return { tableHeaders, tableRows };
+    const sumM3 = flatAccounts.reduce((acc, a) => acc + (Number(a.consumption) || 0), 0);
+    const sumBilled = flatAccounts.reduce((acc, a) => acc + (Number(a.billedAmount) || 0), 0);
+    const sumPaid = flatAccounts.reduce((acc, a) => acc + (Number(a.paidAmount) || 0), 0);
+    const sumPending = flatAccounts.reduce((acc, a) => acc + (Number(a.pendingAmount) || 0), 0);
+    const filteredRate = sumBilled > 0 ? `${((sumPaid / sumBilled) * 100).toFixed(1)}%` : '0.0%';
+
+    tableRows.push([
+      'TOTALS',
+      `${flatAccounts.length} Accounts`,
+      selectedBarangay,
+      selectedConsumerType,
+      `${sumM3.toLocaleString()} m³`,
+      `PHP ${sumBilled.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+      `PHP ${sumPaid.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+      `PHP ${sumPending.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+      filteredRate
+    ]);
+
+    return { tableHeaders, tableRows, hasTotalRow: true };
   };
 
   // Helper to render official PDF letterhead + summary banner on current page
@@ -1360,7 +1512,7 @@ export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> =
 
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7.5);
-    doc.text('Poblacion, Tagoloan, Misamis Oriental 9001 • Tel: (088) 890-4946', pageWidth / 2, 18.5, { align: 'center' });
+    doc.text('Poblacion, Tagoloan, Misamis Oriental 9001  |  Tel: (088) 890-4946', pageWidth / 2, 18.5, { align: 'center' });
     doc.text('Provincial Water Utilities Act of 1973 (Presidential Decree No. 198 as amended)', pageWidth / 2, 22.5, { align: 'center' });
 
     doc.setDrawColor(15, 23, 42);
@@ -1372,13 +1524,13 @@ export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> =
     doc.setTextColor(15, 23, 42);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(11);
-    doc.text(sectionLabel ? `${sectionLabel} — ${title}` : title, pageWidth / 2, 31.5, { align: 'center' });
+    doc.text(sectionLabel ? `${sectionLabel} - ${title}` : title, pageWidth / 2, 31.5, { align: 'center' });
 
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7.5);
     doc.setTextColor(71, 85, 105);
     doc.text(
-      `Billing Cycle: ${selectedMonth} ${selectedYear}  •  Zone: ${selectedBarangay}  •  Category: ${selectedConsumerType}  •  Date: ${new Date().toLocaleDateString('en-US', { dateStyle: 'medium' })}`,
+      `Billing Cycle: ${selectedMonth} ${selectedYear}  |  Zone: ${selectedBarangay}  |  Category: ${selectedConsumerType}  |  Date: ${new Date().toLocaleDateString('en-US', { dateStyle: 'medium' })}`,
       pageWidth / 2,
       35.5,
       { align: 'center' }
@@ -1400,7 +1552,7 @@ export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> =
     doc.setFontSize(7.5);
     doc.setTextColor(15, 23, 42);
     doc.text(
-      `OVERALL AMOUNT BILLED: PHP ${pdfOverallBilled.toLocaleString('en-US', { minimumFractionDigits: 2 })}   •   EXPECTED COLLECTED (95% TARGET): PHP ${pdfOverallExpected.toLocaleString('en-US', { minimumFractionDigits: 2 })}   •   REALIZED COLLECTED: PHP ${pdfOverallCollected.toLocaleString('en-US', { minimumFractionDigits: 2 })}   •   REALIZATION: ${colRate}%`,
+      `OVERALL AMOUNT BILLED: PHP ${pdfOverallBilled.toLocaleString('en-US', { minimumFractionDigits: 2 })}   |   EXPECTED COLLECTED (95% TARGET): PHP ${pdfOverallExpected.toLocaleString('en-US', { minimumFractionDigits: 2 })}   |   REALIZED COLLECTED: PHP ${pdfOverallCollected.toLocaleString('en-US', { minimumFractionDigits: 2 })}   |   REALIZATION: ${colRate}%`,
       pageWidth / 2,
       summaryBoxY + 5.8,
       { align: 'center' }
@@ -1411,48 +1563,65 @@ export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> =
     const pageMargin = 12;
     const pageWidth = 297;
     const finalY = (doc as any).lastAutoTable?.finalY || 160;
-    let signatureY = finalY + 10;
-    if (signatureY > 175) {
+    let signatureY = finalY + 12;
+    if (signatureY > 170) {
       doc.addPage();
-      signatureY = 24;
+      signatureY = 26;
     }
 
+    const colWidth = 78;
+    const col1X = pageMargin;
+    const col2X = pageMargin + 97;
+    const col3X = pageMargin + 195;
+
+    doc.setDrawColor(51, 65, 85);
+    doc.setLineWidth(0.3);
+
+    // Column 1: Blank fill-in signatory
     doc.setFontSize(7.5);
     doc.setFont('helvetica', 'bold');
     doc.setTextColor(30, 41, 59);
-
-    doc.text('PREPARED & VERIFIED BY:', pageMargin, signatureY);
-    doc.line(pageMargin, signatureY + 11, pageMargin + 65, signatureY + 11);
-    doc.text(currentUser?.name || 'CENTRAL RECORDS OFFICER', pageMargin, signatureY + 15);
+    doc.text('PREPARED & VERIFIED BY:', col1X, signatureY);
+    doc.line(col1X, signatureY + 13, col1X + colWidth, signatureY + 13);
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(6.5);
-    doc.text('Commercial & Billing Specialist', pageMargin, signatureY + 18);
+    doc.setTextColor(100, 116, 139);
+    doc.text('Signature over Printed Name', col1X, signatureY + 17);
 
+    // Column 2: Blank fill-in signatory
     doc.setFontSize(7.5);
     doc.setFont('helvetica', 'bold');
-    doc.text('AUDITED & REVIEWED BY:', pageMargin + 95, signatureY);
-    doc.line(pageMargin + 95, signatureY + 11, pageMargin + 160, signatureY + 11);
-    doc.text('ENGR. R. MANUEL', pageMargin + 95, signatureY + 15);
+    doc.setTextColor(30, 41, 59);
+    doc.text('AUDITED & REVIEWED BY:', col2X, signatureY);
+    doc.line(col2X, signatureY + 13, col2X + colWidth, signatureY + 13);
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(6.5);
-    doc.text('Operations & Metering Supervisor', pageMargin + 95, signatureY + 18);
+    doc.setTextColor(100, 116, 139);
+    doc.text('Signature over Printed Name', col2X, signatureY + 17);
 
+    // Column 3: Official General Manager
     doc.setFontSize(7.5);
     doc.setFont('helvetica', 'bold');
-    doc.text('CERTIFIED CORRECT & APPROVED:', pageMargin + 195, signatureY);
-    doc.line(pageMargin + 195, signatureY + 11, pageMargin + 265, signatureY + 11);
-    doc.text('GENERAL MANAGER', pageMargin + 195, signatureY + 15);
+    doc.setTextColor(30, 41, 59);
+    doc.text('CERTIFIED CORRECT & APPROVED BY:', col3X, signatureY);
+    doc.line(col3X, signatureY + 13, col3X + colWidth, signatureY + 13);
+    doc.setFontSize(8.5);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(15, 23, 42);
+    doc.text(OFFICIAL_GENERAL_MANAGER_NAME, col3X, signatureY + 17.2);
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(6.5);
-    doc.text('Tagoloan Water District', pageMargin + 195, signatureY + 18);
+    doc.setFontSize(6.8);
+    doc.setTextColor(71, 85, 105);
+    doc.text(`${OFFICIAL_GENERAL_MANAGER_TITLE}, Tagoloan Water District`, col3X, signatureY + 20.8);
 
     const totalPages = (doc as any).internal.getNumberOfPages();
     for (let i = 1; i <= totalPages; i++) {
       doc.setPage(i);
       doc.setFontSize(6.5);
+      doc.setFont('helvetica', 'normal');
       doc.setTextColor(148, 163, 184);
       doc.text(
-        `Tagoloan Water District Official Report System • Republic of the Philippines • Page ${i} of ${totalPages}`,
+        `Tagoloan Water District Official Report System | Republic of the Philippines | Page ${i} of ${totalPages}`,
         pageMargin,
         204
       );
@@ -1463,6 +1632,54 @@ export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> =
         { align: 'right' }
       );
     }
+  };
+
+  const renderCategoryAutoTable = (
+    doc: jsPDF,
+    cat: ReportCategory,
+    pageMargin: number
+  ) => {
+    const { tableHeaders, tableRows, hasTotalRow } = buildPdfTableSpec(cat);
+    const colCount = tableHeaders[0]?.length || 8;
+    const headFontSize = colCount >= 14 ? 5.8 : colCount >= 11 ? 6.4 : 7.5;
+    const bodyFontSize = colCount >= 14 ? 5.6 : colCount >= 11 ? 6.2 : 7.0;
+    const cellPad = colCount >= 14 ? 1.2 : colCount >= 11 ? 1.5 : 1.8;
+
+    autoTable(doc, {
+      head: tableHeaders,
+      body: tableRows,
+      startY: 50,
+      theme: 'grid',
+      tableWidth: 'auto',
+      styles: {
+        overflow: 'linebreak',
+        valign: 'middle',
+      },
+      headStyles: {
+        fillColor: [15, 23, 42],
+        textColor: [255, 255, 255],
+        fontStyle: 'bold',
+        fontSize: headFontSize,
+        halign: 'left',
+        cellPadding: cellPad,
+      },
+      bodyStyles: {
+        fontSize: bodyFontSize,
+        textColor: [30, 41, 59],
+        cellPadding: cellPad,
+      },
+      alternateRowStyles: {
+        fillColor: [248, 250, 252],
+      },
+      margin: { left: pageMargin, right: pageMargin, bottom: 22 },
+      didParseCell: (data) => {
+        if (hasTotalRow && data.section === 'body' && data.row.index === tableRows.length - 1 && tableRows.length > 1) {
+          data.cell.styles.fontStyle = 'bold';
+          data.cell.styles.fillColor = [226, 232, 240];
+          data.cell.styles.textColor = [15, 23, 42];
+        }
+      },
+    });
   };
 
   // Generate and Download Official PDF Document (Single Report)
@@ -1484,43 +1701,16 @@ export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> =
       ]);
 
       renderPdfLetterhead(doc, repInfo.title, twdLogoData, phLogoData);
-      const { tableHeaders, tableRows } = buildPdfTableSpec(reportCategory);
-
-      autoTable(doc, {
-        head: tableHeaders,
-        body: tableRows,
-        startY: 50,
-        theme: 'grid',
-        headStyles: {
-          fillColor: [15, 23, 42],
-          textColor: [255, 255, 255],
-          fontStyle: 'bold',
-          fontSize: 7.5,
-          halign: 'left',
-          cellPadding: 2
-        },
-        bodyStyles: {
-          fontSize: 7,
-          textColor: [30, 41, 59],
-          cellPadding: 1.8
-        },
-        alternateRowStyles: {
-          fillColor: [248, 250, 252]
-        },
-        margin: { left: pageMargin, right: pageMargin, bottom: 25 },
-        didParseCell: (data) => {
-          if (data.row.index === tableRows.length - 1 && tableRows.length > 1) {
-            data.cell.styles.fontStyle = 'bold';
-            data.cell.styles.fillColor = [226, 232, 240];
-            data.cell.styles.textColor = [15, 23, 42];
-          }
-        }
-      });
-
+      renderCategoryAutoTable(doc, reportCategory, pageMargin);
       renderPdfSignatureAndFooters(doc);
-      doc.save(`TWD_${reportCategory.toUpperCase()}_${selectedMonth}_${selectedYear}.pdf`);
+
+      const safeMonth = selectedMonth.replace(/\s+/g, '_');
+      const fileName = `TWD_${reportCategory.toUpperCase()}_${safeMonth}_${selectedYear}.pdf`;
+      doc.save(fileName);
+      toast.success('Official PDF Downloaded', `${fileName} has been generated and saved.`);
     } catch (err) {
       console.error('Error generating PDF report:', err);
+      toast.error('PDF Generation Failed', 'Unable to export the official report PDF. Please try again.');
     } finally {
       setIsGeneratingPdf(false);
     }
@@ -1552,44 +1742,17 @@ export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> =
           phLogoData,
           `REPORT ${idx + 1} OF ${ALL_PRINTABLE_REPORTS.length}`
         );
-
-        const { tableHeaders, tableRows } = buildPdfTableSpec(cat);
-        autoTable(doc, {
-          head: tableHeaders,
-          body: tableRows,
-          startY: 50,
-          theme: 'grid',
-          headStyles: {
-            fillColor: [15, 23, 42],
-            textColor: [255, 255, 255],
-            fontStyle: 'bold',
-            fontSize: 7.5,
-            halign: 'left',
-            cellPadding: 2
-          },
-          bodyStyles: {
-            fontSize: 7,
-            textColor: [30, 41, 59],
-            cellPadding: 1.8
-          },
-          alternateRowStyles: {
-            fillColor: [248, 250, 252]
-          },
-          margin: { left: pageMargin, right: pageMargin, bottom: 25 },
-          didParseCell: (data) => {
-            if (data.row.index === tableRows.length - 1 && tableRows.length > 1) {
-              data.cell.styles.fontStyle = 'bold';
-              data.cell.styles.fillColor = [226, 232, 240];
-              data.cell.styles.textColor = [15, 23, 42];
-            }
-          }
-        });
+        renderCategoryAutoTable(doc, cat, pageMargin);
       });
 
       renderPdfSignatureAndFooters(doc);
-      doc.save(`TWD_ALL_OFFICIAL_REPORTS_${selectedMonth}_${selectedYear}.pdf`);
+      const safeMonth = selectedMonth.replace(/\s+/g, '_');
+      const fileName = `TWD_ALL_OFFICIAL_REPORTS_${safeMonth}_${selectedYear}.pdf`;
+      doc.save(fileName);
+      toast.success('All Reports PDF Downloaded', `${fileName} (${ALL_PRINTABLE_REPORTS.length} reports) saved.`);
     } catch (err) {
       console.error('Error generating combined PDF:', err);
+      toast.error('PDF Bundle Failed', 'Unable to generate the combined official reports PDF.');
     } finally {
       setIsGeneratingAllPdf(false);
     }
@@ -2370,9 +2533,13 @@ export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> =
                   <span className="text-[10px] uppercase font-semibold tracking-wider text-slate-400 truncate">MoM Volume Trajectory</span>
                   <div className="text-lg font-bold font-mono tabular-nums text-emerald-400 mt-1.5 flex items-center gap-1.5 leading-none">
                     <TrendingUp className="h-4 w-4 shrink-0" />
-                    <span>+{consumptionTrendData.momChangePercent}% vs Last Cycle</span>
+                    <span>{consumptionTrendData.momLabel}</span>
                   </div>
-                  <span className="text-[11px] text-slate-500 mt-1.5">+{consumptionTrendData.momChangeM3.toLocaleString()} m³ monthly net expansion</span>
+                  <span className="text-[11px] text-slate-500 mt-1.5">
+                    {consumptionTrendData.hasPriorData
+                      ? `${consumptionTrendData.momChangeM3 >= 0 ? '+' : ''}${consumptionTrendData.momChangeM3.toLocaleString()} m³ vs prior cycle (${consumptionTrendData.prevMonth1M3.toLocaleString()} m³)`
+                      : 'No prior cycle readings recorded yet for comparison'}
+                  </span>
                 </div>
 
                 <div className="bg-slate-950 p-3.5 rounded-xl border border-slate-800 flex flex-col justify-between min-w-0">
@@ -2435,7 +2602,7 @@ export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> =
                           <td className="px-5 py-3 text-right font-mono text-slate-400 border-r border-slate-800">{avg} m³</td>
                           <td className="px-5 py-3 text-center border-r border-slate-800">
                             <span className="px-2 py-0.5 font-mono text-[10px] font-bold bg-emerald-950 text-emerald-300 border border-emerald-700">
-                              +3.1% Expanding
+                              {consumptionTrendData.barangayTrendMap[b.barangay]?.label || 'Baseline Cycle'}
                             </span>
                           </td>
                           <td className="px-5 py-3 text-right font-mono font-bold text-white border-r border-slate-800">₱{b.totalBilled.toLocaleString('en-US', { minimumFractionDigits: 2 })}</td>
@@ -2468,7 +2635,7 @@ export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> =
                       {(aggregatedData.grandTotals.totalM3 / Math.max(1, aggregatedData.grandTotals.totalConsumers)).toFixed(1)} m³
                     </td>
                     <td className="px-5 py-4 text-center font-mono text-emerald-300 font-black border-r border-slate-800">
-                      +{consumptionTrendData.momChangePercent}% MoM
+                      {consumptionTrendData.momLabel}
                     </td>
                     <td className="px-5 py-4 text-right font-mono text-white text-sm font-black border-r border-slate-800">
                       ₱{aggregatedData.grandTotals.totalBilled.toLocaleString('en-US', { minimumFractionDigits: 2 })}
@@ -3060,7 +3227,15 @@ export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> =
 
                 <button
                   type="button"
-                  onClick={() => window.print()}
+                  onClick={() =>
+                    printOfficialReportElement('official-print-document', {
+                      orientation: 'landscape',
+                      title:
+                        printScope === 'all'
+                          ? `Tagoloan Water District - All Official Reports (${selectedMonth} ${selectedYear})`
+                          : `Tagoloan Water District - ${reportTitles[reportCategory].title}`,
+                    })
+                  }
                   className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-500 text-white font-semibold text-xs rounded-lg flex items-center gap-1.5 shadow-sm cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <Printer className="h-3.5 w-3.5" />
@@ -3421,7 +3596,9 @@ export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> =
                             <td className="px-2 py-1.5 text-right font-mono border border-slate-700 truncate">{b.residentialM3.toLocaleString()} m³</td>
                             <td className="px-2 py-1.5 text-right font-mono border border-slate-700 truncate">{b.commercialM3.toLocaleString()} m³</td>
                             <td className="px-2 py-1.5 text-right font-mono font-bold text-blue-400 border border-slate-700 truncate">{b.totalM3.toLocaleString()} m³</td>
-                            <td className="px-2 py-1.5 text-center font-mono text-emerald-400 border border-slate-700 truncate">+3.1% Expanding</td>
+                            <td className="px-2 py-1.5 text-center font-mono text-emerald-400 border border-slate-700 truncate">
+                              {consumptionTrendData.barangayTrendMap[b.barangay]?.label || 'Baseline Cycle'}
+                            </td>
                             <td className="px-2 py-1.5 text-right font-mono border border-slate-700 truncate">₱{b.totalBilled.toLocaleString('en-US', { minimumFractionDigits: 2 })}</td>
                             <td className="px-2 py-1.5 text-right font-mono font-bold text-amber-300 border border-slate-700 truncate">₱{Math.round(b.totalBilled * 0.95).toLocaleString('en-US', { minimumFractionDigits: 2 })}</td>
                           </tr>
@@ -3437,7 +3614,7 @@ export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> =
                           <td className="px-2 py-2 text-right font-mono border border-slate-700 truncate">{aggregatedData.grandTotals.residentialM3.toLocaleString()} m³</td>
                           <td className="px-2 py-2 text-right font-mono border border-slate-700 truncate">{aggregatedData.grandTotals.commercialM3.toLocaleString()} m³</td>
                           <td className="px-2 py-2 text-right font-mono font-black text-blue-400 border border-slate-700 truncate">{aggregatedData.grandTotals.totalM3.toLocaleString()} m³</td>
-                          <td className="px-2 py-2 text-center font-mono text-emerald-400 border border-slate-700 truncate">+{consumptionTrendData.momChangePercent}% MoM</td>
+                          <td className="px-2 py-2 text-center font-mono text-emerald-400 border border-slate-700 truncate">{consumptionTrendData.momLabel}</td>
                           <td className="px-2 py-2 text-right font-mono font-black text-white border border-slate-700 truncate">₱{aggregatedData.grandTotals.totalBilled.toLocaleString('en-US', { minimumFractionDigits: 2 })}</td>
                           <td className="px-2 py-2 text-right font-mono font-black text-amber-300 border border-slate-700 truncate">₱{Math.round(aggregatedData.grandTotals.totalBilled * 0.95).toLocaleString('en-US', { minimumFractionDigits: 2 })}</td>
                         </tr>
@@ -3733,94 +3910,101 @@ export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> =
                           <th className="px-2 py-2.5 text-center border border-slate-700 truncate">Status</th>
                         </tr>
                       </thead>
-                      <tbody className={`divide-y ${previewTheme === 'dark' ? 'divide-slate-800 text-slate-200' : 'divide-slate-300 text-slate-900'}`}>
-                        {(() => {
-                          let flatList: any[] = [];
-                          aggregatedData.barangayList.forEach(b => {
-                            b.accounts.forEach(a => {
-                              flatList.push({ ...a, barangay: b.barangay });
-                            });
+                      {(() => {
+                        let flatList: any[] = [];
+                        aggregatedData.barangayList.forEach(b => {
+                          b.accounts.forEach(a => {
+                            flatList.push({ ...a, barangay: b.barangay });
                           });
+                        });
 
-                          if (activeCat === 'abnormal_consumption') {
-                            flatList = flatList.filter(a => a.isAbnormal);
-                          } else if (activeCat === 'pending_ar' || activeCat === 'arrears_ledger') {
-                            flatList = flatList.filter(a => a.pendingAmount > 0 || a.paymentStatus !== 'paid');
-                          }
+                        if (activeCat === 'abnormal_consumption') {
+                          flatList = flatList.filter(a => a.isAbnormal);
+                        } else if (activeCat === 'pending_ar' || activeCat === 'arrears_ledger') {
+                          flatList = flatList.filter(a => a.pendingAmount > 0 || a.paymentStatus !== 'paid');
+                        }
 
-                          if (searchQuery) {
-                            const q = searchQuery.toLowerCase().trim();
-                            flatList = flatList.filter(a => 
-                              (a.accountNumber || '').toLowerCase().includes(q) ||
-                              (a.consumerName || '').toLowerCase().includes(q) ||
-                              (a.barangay || '').toLowerCase().includes(q)
-                            );
-                          }
+                        if (searchQuery) {
+                          const q = searchQuery.toLowerCase().trim();
+                          flatList = flatList.filter(a =>
+                            (a.accountNumber || '').toLowerCase().includes(q) ||
+                            (a.consumerName || '').toLowerCase().includes(q) ||
+                            (a.barangay || '').toLowerCase().includes(q)
+                          );
+                        }
 
-                          if (flatList.length === 0) {
-                            return (
+                        const sumM3 = flatList.reduce((acc, a) => acc + (Number(a.consumption) || 0), 0);
+                        const sumBilled = flatList.reduce((acc, a) => acc + (Number(a.billedAmount) || 0), 0);
+                        const sumPaid = flatList.reduce((acc, a) => acc + (Number(a.paidAmount) || 0), 0);
+                        const sumPending = flatList.reduce((acc, a) => acc + (Number(a.pendingAmount) || 0), 0);
+
+                        return (
+                          <>
+                            <tbody className={`divide-y ${previewTheme === 'dark' ? 'divide-slate-800 text-slate-200' : 'divide-slate-300 text-slate-900'}`}>
+                              {flatList.length === 0 ? (
+                                <tr>
+                                  <td colSpan={9} className="px-4 py-8 text-center text-slate-400">
+                                    No accounts found matching active criteria.
+                                  </td>
+                                </tr>
+                              ) : (
+                                flatList.map((a, idx) => (
+                                  <tr key={idx} className={idx % 2 === 0
+                                    ? (previewTheme === 'dark' ? 'bg-slate-900' : 'bg-white')
+                                    : (previewTheme === 'dark' ? 'bg-slate-950/50' : 'bg-slate-100')
+                                  }>
+                                    <td className="px-2 py-2 font-mono font-bold text-blue-400 border border-slate-700 truncate">{a.accountNumber}</td>
+                                    <td className="px-2 py-2 font-bold border border-slate-700 truncate">{a.consumerName}</td>
+                                    <td className="px-2 py-2 font-medium border border-slate-700 truncate">{a.barangay}</td>
+                                    <td className="px-2 py-2 text-center border border-slate-700 truncate">
+                                      <span className="text-[10px] font-bold uppercase">{a.type}</span>
+                                    </td>
+                                    <td className="px-2 py-2 text-right font-mono font-bold border border-slate-700 truncate">{a.consumption} m³</td>
+                                    <td className="px-2 py-2 text-right font-mono font-medium border border-slate-700 truncate">₱{(a.billedAmount || 0).toFixed(2)}</td>
+                                    <td className="px-2 py-2 text-right font-mono font-bold text-emerald-400 border border-slate-700 truncate">₱{(a.paidAmount || 0).toFixed(2)}</td>
+                                    <td className="px-2 py-2 text-right font-mono font-bold text-rose-400 border border-slate-700 truncate">₱{(a.pendingAmount || 0).toFixed(2)}</td>
+                                    <td className="px-2 py-2 text-center border border-slate-700 truncate">
+                                      <span className={`inline-block px-1.5 py-0.5 text-[9px] font-black uppercase ${
+                                        a.paymentStatus === 'paid' ? 'text-emerald-400' : 'text-amber-400'
+                                      }`}>
+                                        {a.paymentStatus}
+                                      </span>
+                                    </td>
+                                  </tr>
+                                ))
+                              )}
+                            </tbody>
+                            <tfoot className={`font-black border-t-2 border-b-2 ${
+                              previewTheme === 'dark'
+                                ? 'bg-slate-950 text-white border-slate-600'
+                                : 'bg-slate-300 text-slate-950 border-slate-700'
+                            }`}>
                               <tr>
-                                <td colSpan={9} className="px-4 py-8 text-center text-slate-400">
-                                  No accounts found matching active criteria.
+                                <td colSpan={4} className="px-2.5 py-2.5 uppercase font-black text-amber-400 border border-slate-700 truncate">
+                                  REPORT SUMMARY TOTALS ({flatList.length} {flatList.length === 1 ? 'ACCOUNT' : 'ACCOUNTS'})
+                                </td>
+                                <td className="px-2 py-2.5 text-right font-mono font-black text-blue-400 border border-slate-700 truncate">
+                                  {sumM3.toLocaleString()} m³
+                                </td>
+                                <td className="px-2 py-2.5 text-right font-mono font-black border border-slate-700 truncate">
+                                  ₱{sumBilled.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                </td>
+                                <td className="px-2 py-2.5 text-right font-mono font-black text-emerald-400 border border-slate-700 truncate">
+                                  ₱{sumPaid.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                </td>
+                                <td className="px-2 py-2.5 text-right font-mono font-black text-rose-400 border border-slate-700 truncate">
+                                  ₱{sumPending.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                </td>
+                                <td className="px-2 py-2.5 text-center font-mono font-black text-amber-400 border border-slate-700 truncate">
+                                  {sumBilled > 0
+                                    ? `${((sumPaid / sumBilled) * 100).toFixed(0)}%`
+                                    : '0%'}
                                 </td>
                               </tr>
-                            );
-                          }
-
-                          return flatList.map((a, idx) => (
-                            <tr key={idx} className={idx % 2 === 0 
-                              ? (previewTheme === 'dark' ? 'bg-slate-900' : 'bg-white') 
-                              : (previewTheme === 'dark' ? 'bg-slate-950/50' : 'bg-slate-100')
-                            }>
-                              <td className="px-2 py-2 font-mono font-bold text-blue-400 border border-slate-700 truncate">{a.accountNumber}</td>
-                              <td className="px-2 py-2 font-bold border border-slate-700 truncate">{a.consumerName}</td>
-                              <td className="px-2 py-2 font-medium border border-slate-700 truncate">{a.barangay}</td>
-                              <td className="px-2 py-2 text-center border border-slate-700 truncate">
-                                <span className="text-[10px] font-bold uppercase">{a.type}</span>
-                              </td>
-                              <td className="px-2 py-2 text-right font-mono font-bold border border-slate-700 truncate">{a.consumption} m³</td>
-                              <td className="px-2 py-2 text-right font-mono font-medium border border-slate-700 truncate">₱{(a.billedAmount || 0).toFixed(2)}</td>
-                              <td className="px-2 py-2 text-right font-mono font-bold text-emerald-400 border border-slate-700 truncate">₱{(a.paidAmount || 0).toFixed(2)}</td>
-                              <td className="px-2 py-2 text-right font-mono font-bold text-rose-400 border border-slate-700 truncate">₱{(a.pendingAmount || 0).toFixed(2)}</td>
-                              <td className="px-2 py-2 text-center border border-slate-700 truncate">
-                                <span className={`inline-block px-1.5 py-0.5 text-[9px] font-black uppercase ${
-                                  a.paymentStatus === 'paid' ? 'text-emerald-400' : 'text-amber-400'
-                                }`}>
-                                  {a.paymentStatus}
-                                </span>
-                              </td>
-                            </tr>
-                          ));
-                        })()}
-                      </tbody>
-                      <tfoot className={`font-black border-t-2 border-b-2 ${
-                        previewTheme === 'dark'
-                          ? 'bg-slate-950 text-white border-slate-600'
-                          : 'bg-slate-300 text-slate-950 border-slate-700'
-                      }`}>
-                        <tr>
-                          <td colSpan={4} className="px-2.5 py-2.5 uppercase font-black text-amber-400 border border-slate-700 truncate">
-                            TOTAL DISTRICT SUMMARY ({aggregatedData.grandTotals.totalConsumers} ACCOUNTS)
-                          </td>
-                          <td className="px-2 py-2.5 text-right font-mono font-black text-blue-400 border border-slate-700 truncate">
-                            {aggregatedData.grandTotals.totalM3.toLocaleString()} m³
-                          </td>
-                          <td className="px-2 py-2.5 text-right font-mono font-black border border-slate-700 truncate">
-                            ₱{aggregatedData.grandTotals.totalBilled.toLocaleString('en-US', { minimumFractionDigits: 2 })}
-                          </td>
-                          <td className="px-2 py-2.5 text-right font-mono font-black text-emerald-400 border border-slate-700 truncate">
-                            ₱{aggregatedData.grandTotals.totalCollected.toLocaleString('en-US', { minimumFractionDigits: 2 })}
-                          </td>
-                          <td className="px-2 py-2.5 text-right font-mono font-black text-rose-400 border border-slate-700 truncate">
-                            ₱{aggregatedData.grandTotals.totalPending.toLocaleString('en-US', { minimumFractionDigits: 2 })}
-                          </td>
-                          <td className="px-2 py-2.5 text-center font-mono font-black text-amber-400 border border-slate-700 truncate">
-                            {aggregatedData.grandTotals.totalBilled > 0
-                              ? `${((aggregatedData.grandTotals.totalCollected / aggregatedData.grandTotals.totalBilled) * 100).toFixed(0)}%`
-                              : '100%'}
-                          </td>
-                        </tr>
-                      </tfoot>
+                            </tfoot>
+                          </>
+                        );
+                      })()}
                     </table>
                   ) : (
                     /* Primary Water Billing, Collection & Operational Report Table */
@@ -3984,50 +4168,44 @@ export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> =
                 ))}
 
                 {/* 4. OFFICIAL DISTRICT CERTIFICATION & SIGNATURES */}
-                <div className={`print-avoid-break grid grid-cols-3 gap-6 pt-6 border-t-2 text-xs ${
+                <div className={`print-avoid-break grid grid-cols-3 gap-8 pt-6 border-t-2 text-xs ${
                   previewTheme === 'dark' ? 'border-slate-700' : 'border-slate-900'
                 }`}>
                   <div className="space-y-4">
                     <span className={`font-bold block ${previewTheme === 'dark' ? 'text-slate-300' : 'text-slate-700'}`}>
-                      PREPARED & VERIFIED BY:
+                      PREPARED &amp; VERIFIED BY:
                     </span>
-                    <div className={`border-b pt-6 ${previewTheme === 'dark' ? 'border-slate-700' : 'border-slate-900'}`}></div>
+                    <div className={`border-b pt-8 ${previewTheme === 'dark' ? 'border-slate-600' : 'border-slate-900'}`}></div>
                     <div>
-                      <span className={`font-black block ${previewTheme === 'dark' ? 'text-white' : 'text-slate-900'}`}>
-                        {currentUser?.name || 'CENTRAL RECORDS OFFICER'}
-                      </span>
-                      <span className={`text-[10px] ${previewTheme === 'dark' ? 'text-slate-400' : 'text-slate-600'}`}>
-                        Commercial & Billing Specialist
+                      <span className={`text-[10px] block ${previewTheme === 'dark' ? 'text-slate-400' : 'text-slate-600'}`}>
+                        Signature over Printed Name
                       </span>
                     </div>
                   </div>
 
                   <div className="space-y-4">
                     <span className={`font-bold block ${previewTheme === 'dark' ? 'text-slate-300' : 'text-slate-700'}`}>
-                      AUDITED & REVIEWED BY:
+                      AUDITED &amp; REVIEWED BY:
                     </span>
-                    <div className={`border-b pt-6 ${previewTheme === 'dark' ? 'border-slate-700' : 'border-slate-900'}`}></div>
+                    <div className={`border-b pt-8 ${previewTheme === 'dark' ? 'border-slate-600' : 'border-slate-900'}`}></div>
                     <div>
-                      <span className={`font-black block ${previewTheme === 'dark' ? 'text-white' : 'text-slate-900'}`}>
-                        ENGR. R. MANUEL
-                      </span>
-                      <span className={`text-[10px] ${previewTheme === 'dark' ? 'text-slate-400' : 'text-slate-600'}`}>
-                        District Operations Supervisor
+                      <span className={`text-[10px] block ${previewTheme === 'dark' ? 'text-slate-400' : 'text-slate-600'}`}>
+                        Signature over Printed Name
                       </span>
                     </div>
                   </div>
 
                   <div className="space-y-4">
                     <span className={`font-bold block ${previewTheme === 'dark' ? 'text-slate-300' : 'text-slate-700'}`}>
-                      CERTIFIED CORRECT & APPROVED:
+                      CERTIFIED CORRECT &amp; APPROVED BY:
                     </span>
-                    <div className={`border-b pt-6 ${previewTheme === 'dark' ? 'border-slate-700' : 'border-slate-900'}`}></div>
+                    <div className={`border-b pt-8 ${previewTheme === 'dark' ? 'border-slate-600' : 'border-slate-900'}`}></div>
                     <div>
-                      <span className={`font-black block ${previewTheme === 'dark' ? 'text-white' : 'text-slate-900'}`}>
-                        GENERAL MANAGER
+                      <span className={`font-black block tracking-tight ${previewTheme === 'dark' ? 'text-white' : 'text-slate-950'}`}>
+                        {OFFICIAL_GENERAL_MANAGER_NAME}
                       </span>
-                      <span className={`text-[10px] ${previewTheme === 'dark' ? 'text-slate-400' : 'text-slate-600'}`}>
-                        Tagoloan Water District
+                      <span className={`text-[10px] block ${previewTheme === 'dark' ? 'text-slate-400' : 'text-slate-600'}`}>
+                        {OFFICIAL_GENERAL_MANAGER_TITLE}, Tagoloan Water District
                       </span>
                     </div>
                   </div>

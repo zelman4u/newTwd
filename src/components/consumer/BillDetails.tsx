@@ -40,6 +40,7 @@ import {
   isOfficialBillIssued,
   shouldApplyActiveTariffToReading,
   DEFAULT_TARIFF_CONFIG,
+  TariffTierBreakdown,
   WaterTariffConfig
 } from '../../utils/tariffCalculator';
 import { computeOdometerConsumption, formatOdometerReading } from '../../utils/odometer';
@@ -83,6 +84,7 @@ export interface ComputedBillBreakdown {
   dueDate: string;
   billingPeriod: string;
   isOverdue: boolean;
+  tiers: TariffTierBreakdown[];
 }
 
 function resolveScheduleForReading(reading: MeterReading | null, _isComm: boolean): WaterTariffConfig {
@@ -125,13 +127,7 @@ export function computeBillBreakdown(
   // Basic Water Charge (Bill Amt.) — honors official baseline or locked historical/partial bill
   const billAmount = settlement ? settlement.basicCharge : assessment ? assessment.basicCharge : 0;
 
-  // Reconcile effective ratePerM3 so itemized rate aligns 100% with billAmount
-  const ratePerM3 =
-    consumption > 0 && billAmount > 0 && consumption <= 10
-      ? Math.round((billAmount / consumption) * 100) / 100
-      : assessment
-        ? assessment.ratePerM3
-        : getEffectiveRatePerM3(classification, schedule);
+  const ratePerM3 = getEffectiveRatePerM3(classification, schedule);
 
   // 2% Local Franchise Tax
   const franchiseTax = settlement
@@ -178,7 +174,8 @@ export function computeBillBreakdown(
   const meterReaderName = reading?.meterReaderName || 'Authorized Field Officer';
   const meterReaderDate = reading?.readingDate || '—';
   const addressZone = consumer.sitioZone || consumer.barangay || consumer.address || 'Tagoloan Service Area';
-  const baseFixedCharge = Math.min(billAmount, Math.round(Math.min(consumption, 10) * ratePerM3 * 100) / 100);
+  const tierCalc = getTariffBreakdown(consumption, classification, schedule);
+  const baseFixedCharge = isComm ? schedule.commercial.baseMinCharge : schedule.residential.baseMinCharge;
 
   return {
     consumption,
@@ -196,6 +193,7 @@ export function computeBillBreakdown(
     ratePerM3,
     baseFixedCharge,
     tier1Rate: isComm ? schedule.commercial.tier1_rate : schedule.residential.tier1_rate,
+    tiers: tierCalc.tiers,
     billAmount,
     franchiseTax,
     arrears,
@@ -891,25 +889,24 @@ export const BillDetails: React.FC<BillDetailsProps> = ({
             </div>
 
             <div className="space-y-3 text-xs">
-              <div className="bg-slate-900 p-3.5 rounded-xl border border-slate-800 flex justify-between items-center">
-                <div>
-                  <span className="font-bold text-white block">1. Baseline Consumption (1 – 10 m³)</span>
-                  <span className="text-[11px] text-slate-400">Official {breakdown.consumerType} baseline billed at ₱{breakdown.ratePerM3.toFixed(2)}/m³</span>
+              {breakdown.tiers.map((tier) => (
+                <div
+                  key={tier.tierNumber}
+                  className="bg-slate-900 p-3.5 rounded-xl border border-slate-800 flex justify-between items-center"
+                >
+                  <div>
+                    <span className="font-bold text-white block">
+                      {tier.tierNumber}. {tier.name}
+                    </span>
+                    <span className="text-[11px] text-slate-400">
+                      {tier.isFixed
+                        ? `Official ${breakdown.consumerType} flat minimum charge (covers 0–10 m³)`
+                        : `${tier.volumeUsed} m³ billed at ₱${tier.ratePerM3.toFixed(2)}/m³`}
+                    </span>
+                  </div>
+                  <span className="font-mono font-bold text-white">₱{tier.subtotal.toFixed(2)}</span>
                 </div>
-                <span className="font-mono font-bold text-white">₱{breakdown.baseFixedCharge.toFixed(2)}</span>
-              </div>
-
-              <div className="bg-slate-900 p-3.5 rounded-xl border border-slate-800 flex justify-between items-center">
-                <div>
-                  <span className="font-bold text-white block">2. Incremental Consumption (11 – 20 m³)</span>
-                  <span className="text-[11px] text-slate-400">
-                    Billed at ₱{breakdown.tier1Rate.toFixed(2)}/m³
-                  </span>
-                </div>
-                <span className="font-mono font-bold text-white">
-                  {breakdown.consumption > 10 ? `₱${(Math.min(breakdown.consumption - 10, 10) * breakdown.tier1Rate).toFixed(2)}` : '₱0.00'}
-                </span>
-              </div>
+              ))}
 
               <div className="p-3.5 bg-blue-950/60 border border-blue-800/80 rounded-xl flex justify-between items-center font-bold text-blue-200">
                 <span>Total Basic Water Charge (Bill Amt.):</span>

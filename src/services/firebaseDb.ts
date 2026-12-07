@@ -47,6 +47,7 @@ import {
   sanitizeAnnouncements,
 } from '../utils/announcementSanitizer';
 import { isPendingConsumerStatus } from '../utils/installationWorkflow';
+import { OFFICIAL_TARIFF_BASELINE_SCHEMA, sanitizeWaterTariffConfig } from '../utils/tariffCalculator';
 import {
   compareAnnouncementsCanonical,
   compareBarangaysCanonical,
@@ -1902,23 +1903,25 @@ export function startRealtimeFirestoreListeners(roleHint?: string) {
           const cloudCfg = snap.data() as Record<string, any>;
           if (
             cloudCfg &&
-            cloudCfg.baselineSchema === 'twd_per_m3_v2' &&
+            cloudCfg.baselineSchema === OFFICIAL_TARIFF_BASELINE_SCHEMA &&
             cloudCfg.residential &&
             cloudCfg.commercial
           ) {
             try {
+              const sanitizedCloudCfg = sanitizeWaterTariffConfig(cloudCfg as any);
               const localRaw = localStorage.getItem(KEYS.TARIFF_CONFIG);
               const localCfg = localRaw ? JSON.parse(localRaw) : null;
-              const cloudVer = Number(cloudCfg.version || 1);
+              const cloudVer = Number(sanitizedCloudCfg.version || 1);
               const localVer = Number(localCfg?.version || 0);
-              const cloudTime = new Date(cloudCfg.updatedAt || 0).getTime();
+              const cloudTime = new Date(sanitizedCloudCfg.updatedAt || 0).getTime();
               const localTime = new Date(localCfg?.updatedAt || 0).getTime();
-              if (!localCfg || cloudVer > localVer || (cloudVer === localVer && cloudTime > localTime)) {
-                const nextJson = JSON.stringify(cloudCfg);
+              const localMatchesSchema = localCfg?.baselineSchema === OFFICIAL_TARIFF_BASELINE_SCHEMA;
+              if (!localCfg || !localMatchesSchema || cloudVer > localVer || (cloudVer === localVer && cloudTime > localTime)) {
+                const nextJson = JSON.stringify(sanitizedCloudCfg);
                 if (localRaw !== nextJson) {
                   localStorage.setItem(KEYS.TARIFF_CONFIG, nextJson);
                   if (typeof window !== 'undefined') {
-                    window.dispatchEvent(new CustomEvent('twd_tariff_updated', { detail: cloudCfg }));
+                    window.dispatchEvent(new CustomEvent('twd_tariff_updated', { detail: sanitizedCloudCfg }));
                   }
                   triggerLocalUpdateEvent(KEYS.TARIFF_CONFIG);
                 }
@@ -3410,10 +3413,10 @@ export async function fetchTariffConfigFromFirestore(): Promise<Record<string, a
 
     const valid =
       cloudCfg &&
-      cloudCfg.baselineSchema === 'twd_per_m3_v2' &&
+      cloudCfg.baselineSchema === OFFICIAL_TARIFF_BASELINE_SCHEMA &&
       cloudCfg.residential &&
       cloudCfg.commercial
-        ? cloudCfg
+        ? sanitizeWaterTariffConfig(cloudCfg as any)
         : null;
     tariffCache = { ts: Date.now(), data: valid };
     return valid;
