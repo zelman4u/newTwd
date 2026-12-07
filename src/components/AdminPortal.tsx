@@ -12026,9 +12026,22 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                             consumerType: selectedPaymentAccount.consumerType || 'Residential',
                             bills: selectedReadings.map(r => {
                               const alloc = allocations[r.id];
+                              const resolvedPres =
+                                typeof r.presentReading === 'number' && r.presentReading > 0
+                                  ? r.presentReading
+                                  : typeof r.currentReading === 'number' && r.currentReading > 0
+                                    ? r.currentReading
+                                    : r.presentReading ?? r.currentReading;
+                              const odo = computeOdometerConsumption(
+                                r.previousReading,
+                                resolvedPres,
+                                r.consumption
+                              );
                               return {
                                 billingPeriod: r.billingPeriod,
-                                consumption: r.consumption,
+                                previousReading: odo.previousReading,
+                                presentReading: odo.currentReading,
+                                consumption: odo.consumption,
                                 grossTotal: alloc.grossTotal,
                                 amountApplied: alloc.allocated,
                                 remainingBalance: alloc.newRem,
@@ -12106,6 +12119,12 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                         <span className="text-slate-400 text-[10px] uppercase block font-bold">Address</span>
                         <span className="text-slate-700 text-[11px] font-sans">{generatedReceipt.address}</span>
                       </div>
+                      <div className="col-span-2 flex justify-between items-baseline border-t border-slate-200 pt-2">
+                        <span className="text-slate-400 text-[10px] uppercase font-bold">Total Net Usage</span>
+                        <span className="font-black text-blue-700 tabular-nums">
+                          {generatedReceipt.bills.reduce((s: number, b: any) => s + Math.max(0, Number(b.consumption) || 0), 0)} m³
+                        </span>
+                      </div>
                     </div>
 
                     {/* Itemized Bills Table */}
@@ -12116,6 +12135,12 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                           <div key={idx} className="p-2.5 bg-white flex justify-between items-center font-mono tabular-nums">
                             <div>
                               <span className="font-bold text-slate-900 font-sans block">{b.billingPeriod}</span>
+                              <span className="text-[10px] text-blue-700 font-bold block">
+                                Net Usage: {Math.max(0, Number(b.consumption) || 0)} m³
+                                {typeof b.previousReading === 'number' && typeof b.presentReading === 'number'
+                                  ? ` (${formatOdometerReading(b.previousReading)} → ${formatOdometerReading(b.presentReading)})`
+                                  : ''}
+                              </span>
                               <span className="text-[10px] text-slate-500">Gross: ₱{b.grossTotal.toFixed(2)} • Applied: ₱{b.amountApplied.toFixed(2)}</span>
                             </div>
                             <div className="text-right">
@@ -12166,6 +12191,8 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                           const totalBasic = generatedReceipt.bills.reduce((s: number, b: any) => s + (b.grossTotal ? b.grossTotal * 0.98 : 0), 0);
                           const totalTax = generatedReceipt.bills.reduce((s: number, b: any) => s + (b.grossTotal ? b.grossTotal * 0.02 : 0), 0);
                           const totalArr = generatedReceipt.remainingArrears;
+                          const totalNetUsage = generatedReceipt.bills.reduce((s: number, b: any) => s + Math.max(0, Number(b.consumption) || 0), 0);
+                          const singleBill = generatedReceipt.bills.length === 1 ? generatedReceipt.bills[0] : null;
                           await downloadOfficialReceiptPdf({
                             orNumber: generatedReceipt.orNumber,
                             cashierName: generatedReceipt.cashier,
@@ -12175,6 +12202,9 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                             consumerName: generatedReceipt.consumerName,
                             address: generatedReceipt.address,
                             meterNumber: generatedReceipt.meterNumber,
+                            consumption: totalNetUsage,
+                            previousReading: singleBill?.previousReading,
+                            presentReading: singleBill?.presentReading,
                             basicCharge: totalBasic,
                             franchiseTax: totalTax,
                             arrears: totalArr,
@@ -12386,7 +12416,7 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                           </span>
                         </div>
                         <p className="text-xs text-slate-200 mt-1 font-medium">
-                          Residential: <strong className="text-emerald-400 font-mono">₱{activeTariff.residential.baseMinCharge.toFixed(2)} min (0–10 m³)</strong> • Commercial: <strong className="text-blue-400 font-mono">₱{activeTariff.commercial.baseMinCharge.toFixed(2)} min (0–10 m³)</strong> • Franchise Tax: <strong className="text-indigo-300 font-mono">{(activeTariff.franchiseTaxRate * 100).toFixed(0)}%</strong> • Late Penalty: <strong className="text-amber-300 font-mono">{(activeTariff.latePaymentSurchargeRate * 100).toFixed(0)}%</strong>
+                          0 m³ = <strong className="text-slate-100 font-mono">₱0.00</strong> • Residential: <strong className="text-emerald-400 font-mono">₱{activeTariff.residential.baseMinCharge.toFixed(2)} min (1–10 m³)</strong> • Commercial: <strong className="text-blue-400 font-mono">₱{activeTariff.commercial.baseMinCharge.toFixed(2)} min (1–10 m³)</strong> • Franchise Tax: <strong className="text-indigo-300 font-mono">{(activeTariff.franchiseTaxRate * 100).toFixed(0)}%</strong> • Late Penalty: <strong className="text-amber-300 font-mono">{(activeTariff.latePaymentSurchargeRate * 100).toFixed(0)}%</strong>
                         </p>
                       </div>
                     </div>
@@ -15561,8 +15591,9 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                   </div>
                   <div className="flex justify-between text-slate-400">
                     <span>
-                      Net Consumption ({cls} · Min ₱{previewMinCharge.toFixed(2)} for 0–10 m³
-                      {previewUsage > 10 ? `, excess from ₱${previewRatePerM3.toFixed(2)}/m³` : ''})
+                      {previewUsage <= 0
+                        ? `Net Consumption (${cls} · 0 m³ — No Water Charge / ₱0.00)`
+                        : `Net Consumption (${cls} · Min ₱${previewMinCharge.toFixed(2)} for 1–10 m³${previewUsage > 10 ? `, excess from ₱${previewRatePerM3.toFixed(2)}/m³` : ''})`}
                     </span>
                     <span className="font-mono tabular-nums font-bold text-cyan-300">{previewUsage} m³</span>
                   </div>

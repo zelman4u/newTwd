@@ -5,15 +5,16 @@
  * Official Tagoloan Water District Tariff & Billing Notice Engine
  *
  * OFFICIAL LWUA PROGRESSIVE TARIFF SCHEDULE:
+ * - Zero Usage (0 m³)                  : ₱0.00 (No baseline charge, no calculations)
  * - Residential (Domestic):
- *   • 0 – 10 m³ (Minimum Charge, flat) : ₱150.00
+ *   • 1 – 10 m³ (Minimum Charge, flat) : ₱150.00
  *   • 11 – 20 m³                       : ₱16.00 / m³
  *   • 21 – 30 m³                       : ₱17.50 / m³
  *   • 31 – 40 m³                       : ₱19.50 / m³
  *   • 41 – 50 m³                       : ₱22.00 / m³
  *   • 51+ m³                           : ₱25.00 / m³
  * - Commercial (2× Residential):
- *   • 0 – 10 m³ (Minimum Charge, flat) : ₱300.00
+ *   • 1 – 10 m³ (Minimum Charge, flat) : ₱300.00
  *   • 11 – 20 m³                       : ₱32.00 / m³
  *   • 21 – 30 m³                       : ₱35.00 / m³
  *   • 31 – 40 m³                       : ₱39.00 / m³
@@ -67,7 +68,7 @@ export const DEFAULT_TARIFF_CONFIG: WaterTariffConfig = {
   effectiveDate: 'November 10, 2026',
   resolutionNumber: 'TWD-BR-2026-72',
   memoNotes:
-    'Official Tagoloan Water District LWUA Progressive Tariff Schedule under Board Resolution TWD-BR-2026-72: Residential ₱150.00 minimum (0–10 m³) + ₱16.00/₱17.50/₱19.50/₱22.00/₱25.00 per excess m³; Commercial ₱300.00 minimum (0–10 m³) + ₱32.00/₱35.00/₱39.00/₱44.00/₱50.00 per excess m³; 2% Franchise Tax and 10% Late Payment Penalty.',
+    'Official Tagoloan Water District LWUA Progressive Tariff Schedule under Board Resolution TWD-BR-2026-72: 0 m³ = ₱0.00 (no baseline charge); Residential ₱150.00 minimum (1–10 m³) + ₱16.00/₱17.50/₱19.50/₱22.00/₱25.00 per excess m³; Commercial ₱300.00 minimum (1–10 m³) + ₱32.00/₱35.00/₱39.00/₱44.00/₱50.00 per excess m³; 2% Franchise Tax and 10% Late Payment Penalty.',
   residential: {
     ratePerM3: 16.00,
     baseMinCharge: 150.00,
@@ -264,7 +265,8 @@ export function getEffectiveRatePerM3(
 
 /**
  * Calculates basic water charge (Bill Amt.) under the LWUA progressive block schedule:
- * - 0 – 10 m³ (including 0 m³): Flat Minimum Charge (₱150.00 Residential / ₱300.00 Commercial)
+ * - 0 m³      : ₱0.00 (No consumption — no baseline minimum charge or calculations)
+ * - 1 – 10 m³ : Flat Minimum Charge (₱150.00 Residential / ₱300.00 Commercial)
  * - 11 – 20 m³: tier1_rate per m³ (₱16.00 Res / ₱32.00 Comm)
  * - 21 – 30 m³: tier2_rate per m³ (₱17.50 Res / ₱35.00 Comm)
  * - 31 – 40 m³: tier3_rate per m³ (₱19.50 Res / ₱39.00 Comm)
@@ -277,11 +279,14 @@ export function calculateWaterTariff(
   customTariff?: WaterTariffConfig
 ): number {
   const consumption = Math.max(0, Number(usage) || 0);
+  // Zero consumption incurs ₱0.00 — no baseline minimum charge and no calculations
+  if (consumption <= 0) return 0;
+
   const tariff = customTariff ? sanitizeWaterTariffConfig(customTariff) : getActiveTariffConfig();
   const isComm = classification === 'Commercial' || classification === 'COMM';
   const blockCfg = isComm ? tariff.commercial : tariff.residential;
 
-  // 0 – 10 m³ flat minimum charge
+  // 1 – 10 m³ flat minimum charge
   let total = blockCfg.baseMinCharge;
   let remaining = Math.max(0, consumption - 10);
   if (remaining <= 0) return Math.round(total * 100) / 100;
@@ -403,9 +408,18 @@ export function getReadingEffectiveBillAmount(
 ): number {
   if (!reading) return 0;
 
+  const rawPresent = (reading as any).presentReading;
+  const rawCurrent = (reading as any).currentReading;
+  const resolvedDial =
+    typeof rawCurrent === 'number' && rawCurrent > 0
+      ? rawCurrent
+      : typeof rawPresent === 'number' && rawPresent > 0
+        ? rawPresent
+        : rawCurrent ?? rawPresent;
+
   const odoUsage = computeOdometerConsumption(
     (reading as any).previousReading,
-    (reading as any).currentReading ?? (reading as any).presentReading,
+    resolvedDial,
     reading.consumption
   ).consumption;
 
@@ -415,7 +429,18 @@ export function getReadingEffectiveBillAmount(
 
   const activeTariff = getActiveTariffConfig();
 
-  // If this is an unpaid reading on/after the active tariff effective date (or unissued), enforce active LWUA tariff (0-10 m³ flat minimum + progressive excess tiers)
+  const isPaidOrPartial =
+    reading.paymentStatus === 'paid' ||
+    reading.paymentStatus === 'partial' ||
+    (typeof (reading as any).paidAmount === 'number' && (reading as any).paidAmount > 0.009) ||
+    hasAuthenticPaymentProof(reading);
+
+  // Zero consumption has NO baseline minimum charge and NO calculations on unpaid statements
+  if (!isPaidOrPartial && odoUsage <= 0) {
+    return 0;
+  }
+
+  // If this is an unpaid reading on/after the active tariff effective date (or unissued), enforce active LWUA tariff (0 m³ = ₱0.00; 1–10 m³ flat minimum + progressive excess tiers)
   if (shouldApplyActiveTariffToReading(reading, activeTariff)) {
     return calculateWaterTariff(odoUsage, cls, activeTariff);
   }
@@ -932,11 +957,26 @@ export function getTariffBreakdown(
   const tier4Rate = blockCfg.tier4_rate;
   const tier5Rate = blockCfg.tier5_rate;
 
+  // Zero consumption incurs ₱0.00 — no baseline minimum charge, tax, or penalty calculations
+  if (consumption <= 0) {
+    return {
+      consumption: 0,
+      classification: isComm ? 'Commercial' : 'Residential',
+      ratePerM3: tier1Rate,
+      baseFixedCharge: 0,
+      totalBill: 0,
+      franchiseTax: 0,
+      latePenalty: 0,
+      tiers: [],
+      explanation: `Tagoloan Water District ${isComm ? 'COMM' : 'RES'} Tariff (${tariff.resolutionNumber}): 0 m³ consumption logged — ₱0.00 water charge (no minimum baseline charge, franchise tax, or penalty applied).`,
+    };
+  }
+
   const v0 = Math.min(consumption, 10);
   tiers.push({
     tierNumber: 1,
-    name: 'Minimum Charge (0 – 10 m³)',
-    range: '0 – 10 m³',
+    name: 'Minimum Charge (1 – 10 m³)',
+    range: '1 – 10 m³',
     volumeUsed: v0,
     ratePerM3: baseMinCharge,
     isFixed: true,
@@ -1027,7 +1067,7 @@ export function getTariffBreakdown(
     franchiseTax,
     latePenalty,
     tiers,
-    explanation: `Tagoloan Water District ${isComm ? 'COMM' : 'RES'} Tariff (${tariff.resolutionNumber}): Minimum charge ₱${baseMinCharge.toFixed(2)} (0–10 m³)${consumption > 10 ? ` + excess ${consumption - 10} m³ progressive tiers` : ''} = ₱${billAmount.toFixed(2)} basic bill + ₱${franchiseTax.toFixed(2)} franchise tax (${(tariff.franchiseTaxRate * 100).toFixed(0)}%). Late penalty after due date: +₱${latePenalty.toFixed(2)} (${(tariff.latePaymentSurchargeRate * 100).toFixed(0)}%).`,
+    explanation: `Tagoloan Water District ${isComm ? 'COMM' : 'RES'} Tariff (${tariff.resolutionNumber}): Minimum charge ₱${baseMinCharge.toFixed(2)} (1–10 m³)${consumption > 10 ? ` + excess ${consumption - 10} m³ progressive tiers` : ''} = ₱${billAmount.toFixed(2)} basic bill + ₱${franchiseTax.toFixed(2)} franchise tax (${(tariff.franchiseTaxRate * 100).toFixed(0)}%). Late penalty after due date: +₱${latePenalty.toFixed(2)} (${(tariff.latePaymentSurchargeRate * 100).toFixed(0)}%).`,
   };
 }
 

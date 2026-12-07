@@ -218,7 +218,7 @@ export default function LandingPage({ announcements, onNavigate }: LandingPagePr
     },
     {
       q: "How are the water tariff calculations calculated?",
-      a: `Under ${activeTariff.resolutionNumber} (effective ${activeTariff.effectiveDate}), 0 – 10 m³ is billed at a flat minimum charge of ₱${resMin.toFixed(2)} for Residential accounts and ₱${commMin.toFixed(2)} for Commercial accounts. Excess usage beyond 10 m³ follows progressive LWUA tiers (Residential ₱${activeTariff.residential.tier1_rate.toFixed(2)} to ₱${activeTariff.residential.tier5_rate.toFixed(2)}/m³; Commercial ₱${activeTariff.commercial.tier1_rate.toFixed(2)} to ₱${activeTariff.commercial.tier5_rate.toFixed(2)}/m³), plus a mandatory ${taxPercent}% Local Franchise Tax and ${penaltyPercent}% late payment penalty after the due date.`
+      a: `Under ${activeTariff.resolutionNumber} (effective ${activeTariff.effectiveDate}), 0 m³ consumption has no charge (₱0.00, no baseline minimum or calculations), while 1 – 10 m³ is billed at a flat minimum charge of ₱${resMin.toFixed(2)} for Residential accounts and ₱${commMin.toFixed(2)} for Commercial accounts. Excess usage beyond 10 m³ follows progressive LWUA tiers (Residential ₱${activeTariff.residential.tier1_rate.toFixed(2)} to ₱${activeTariff.residential.tier5_rate.toFixed(2)}/m³; Commercial ₱${activeTariff.commercial.tier1_rate.toFixed(2)} to ₱${activeTariff.commercial.tier5_rate.toFixed(2)}/m³), plus a mandatory ${taxPercent}% Local Franchise Tax and ${penaltyPercent}% late payment penalty after the due date.`
     }
   ];
 
@@ -458,7 +458,7 @@ export default function LandingPage({ announcements, onNavigate }: LandingPagePr
                     <ChevronRight className="h-4 w-4 text-slate-500 group-hover:text-sky-400 group-hover:translate-x-0.5 transition" />
                   </div>
                   <span className="text-sm font-extrabold text-slate-100 group-hover:text-white block">Official Water Rates</span>
-                  <span className="text-xs font-mono tabular-nums text-slate-400 mt-0.5 block">₱{resMin.toFixed(2)} Res · ₱{commMin.toFixed(2)} Comm (0–10 m³)</span>
+                  <span className="text-xs font-mono tabular-nums text-slate-400 mt-0.5 block">₱{resMin.toFixed(2)} Res · ₱{commMin.toFixed(2)} Comm (1–10 m³; 0 m³ = ₱0)</span>
                 </a>
 
                 <a 
@@ -599,17 +599,17 @@ export default function LandingPage({ announcements, onNavigate }: LandingPagePr
                 Official Water Tariff Schedule
               </h3>
               <p className="text-slate-300 leading-relaxed text-base sm:text-lg">
-                Tagoloan Water District implements the official LWUA progressive water tariff schedule: 0 – 10 m³ is covered by a flat monthly minimum charge, while excess consumption from 11 m³ onward is billed per cubic meter by tier, plus statutory Franchise Tax ({taxPercent}%) and Late Payment Penalty ({penaltyPercent}% after due date).
+                Tagoloan Water District implements the official LWUA progressive water tariff schedule: 0 m³ consumption has no charge (₱0.00), 1 – 10 m³ is covered by a flat monthly minimum charge, while excess consumption from 11 m³ onward is billed per cubic meter by tier, plus statutory Franchise Tax ({taxPercent}%) and Late Payment Penalty ({penaltyPercent}% after due date).
               </p>
 
               <div className="bg-slate-900 border border-slate-800 p-6 rounded-2xl shadow-sm space-y-4">
                 <div className="flex items-start space-x-3 text-sm text-slate-300">
                   <CheckCircle className="h-5 w-5 text-emerald-400 shrink-0 mt-0.5" />
-                  <span><strong className="text-slate-100">Residential (0 – 10 m³ Minimum):</strong> ₱{resMin.toFixed(2)} flat (₱{res10Sample.totalBeforeDue.toFixed(2)} incl. {taxPercent}% tax) · Excess ₱{activeTariff.residential.tier1_rate.toFixed(2)}–₱{activeTariff.residential.tier5_rate.toFixed(2)}/m³.</span>
+                  <span><strong className="text-slate-100">Residential (1 – 10 m³ Minimum):</strong> ₱{resMin.toFixed(2)} flat (₱{res10Sample.totalBeforeDue.toFixed(2)} incl. {taxPercent}% tax; 0 m³ = ₱0.00) · Excess ₱{activeTariff.residential.tier1_rate.toFixed(2)}–₱{activeTariff.residential.tier5_rate.toFixed(2)}/m³.</span>
                 </div>
                 <div className="flex items-start space-x-3 text-sm text-slate-300">
                   <CheckCircle className="h-5 w-5 text-emerald-400 shrink-0 mt-0.5" />
-                  <span><strong className="text-slate-100">Commercial (0 – 10 m³ Minimum):</strong> ₱{commMin.toFixed(2)} flat (₱{comm10Sample.totalBeforeDue.toFixed(2)} incl. {taxPercent}% tax) · Excess ₱{activeTariff.commercial.tier1_rate.toFixed(2)}–₱{activeTariff.commercial.tier5_rate.toFixed(2)}/m³.</span>
+                  <span><strong className="text-slate-100">Commercial (1 – 10 m³ Minimum):</strong> ₱{commMin.toFixed(2)} flat (₱{comm10Sample.totalBeforeDue.toFixed(2)} incl. {taxPercent}% tax; 0 m³ = ₱0.00) · Excess ₱{activeTariff.commercial.tier1_rate.toFixed(2)}–₱{activeTariff.commercial.tier5_rate.toFixed(2)}/m³.</span>
                 </div>
                 <div className="flex items-start space-x-3 text-sm text-slate-300">
                   <CheckCircle className="h-5 w-5 text-emerald-400 shrink-0 mt-0.5" />
@@ -641,8 +641,14 @@ export default function LandingPage({ announcements, onNavigate }: LandingPagePr
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800 text-slate-200 text-xs font-medium font-mono tabular-nums">
+                    <tr className="bg-slate-950/70">
+                      <td className="px-4 py-3 font-sans font-semibold text-slate-300">0 m³ (No Consumption)</td>
+                      <td className="px-4 py-3 font-sans text-slate-400">No Charge</td>
+                      <td className="px-4 py-3 text-right font-bold text-slate-300">₱0.00</td>
+                      <td className="px-4 py-3 text-right font-bold text-slate-300">₱0.00</td>
+                    </tr>
                     <tr className="bg-slate-950/50">
-                      <td className="px-4 py-3.5 font-sans font-bold text-white">0 – 10 m³ (Minimum)</td>
+                      <td className="px-4 py-3.5 font-sans font-bold text-white">1 – 10 m³ (Minimum)</td>
                       <td className="px-4 py-3.5 font-sans text-slate-400">Flat Minimum</td>
                       <td className="px-4 py-3.5 text-right font-black text-emerald-400 text-sm">₱{activeTariff.residential.baseMinCharge.toFixed(2)}</td>
                       <td className="px-4 py-3.5 text-right font-black text-sky-400 text-sm">₱{activeTariff.commercial.baseMinCharge.toFixed(2)}</td>
@@ -681,7 +687,7 @@ export default function LandingPage({ announcements, onNavigate }: LandingPagePr
                 </table>
               </div>
               <p className="text-[11px] text-slate-400 leading-relaxed">
-                * Example 0–10 m³ total before due date: Residential ₱{res10Sample.totalBeforeDue.toFixed(2)} · Commercial ₱{comm10Sample.totalBeforeDue.toFixed(2)} (includes {taxPercent}% Franchise Tax). Accounts paid after the due date incur an additional {penaltyPercent}% penalty on the basic water charge.
+                * Zero consumption (0 m³) incurs ₱0.00 (no minimum charge or tax). Example 1–10 m³ total before due date: Residential ₱{res10Sample.totalBeforeDue.toFixed(2)} · Commercial ₱{comm10Sample.totalBeforeDue.toFixed(2)} (includes {taxPercent}% Franchise Tax). Accounts paid after the due date incur an additional {penaltyPercent}% penalty on the basic water charge.
               </p>
             </div>
           </div>
@@ -706,7 +712,7 @@ export default function LandingPage({ announcements, onNavigate }: LandingPagePr
                   Forecast Your Monthly Bill
                 </h3>
                 <p className="text-slate-300 text-base sm:text-lg leading-relaxed">
-                  Enter your expected cubic meter (m³) water consumption below to compute your exact monthly bill using the official TWD LWUA schedule (0–10 m³ minimum: Residential ₱{resMin.toFixed(2)} · Commercial ₱{commMin.toFixed(2)}, plus progressive excess tiers), {taxPercent}% Franchise Tax, and {penaltyPercent}% late payment penalty preview.
+                  Enter your expected cubic meter (m³) water consumption below to compute your exact monthly bill using the official TWD LWUA schedule (0 m³ = ₱0.00; 1–10 m³ minimum: Residential ₱{resMin.toFixed(2)} · Commercial ₱{commMin.toFixed(2)}, plus progressive excess tiers), {taxPercent}% Franchise Tax, and {penaltyPercent}% late payment penalty preview.
                 </p>
                 <div className="pt-2 flex items-center space-x-6 text-xs sm:text-sm text-slate-300 font-medium">
                   <div className="flex items-center space-x-2">
@@ -788,17 +794,24 @@ export default function LandingPage({ announcements, onNavigate }: LandingPagePr
 
                 {calculatedBill !== null && (
                   <div className="pt-4 border-t border-slate-800 space-y-2 text-xs animate-fade-in">
-                    {calculatedBill.tiers.map((t) => (
-                      <div key={t.tierNumber} className="flex justify-between text-slate-400 text-[11px]">
-                        <span>
-                          {t.range}{' '}
-                          {t.isFixed
-                            ? '(Flat Minimum)'
-                            : `(${t.volumeUsed} m³ × ₱${t.ratePerM3.toFixed(2)}/m³)`}:
-                        </span>
-                        <span className="font-mono tabular-nums font-semibold text-slate-200">₱{t.subtotal.toFixed(2)}</span>
+                    {calculatedBill.tiers.length === 0 ? (
+                      <div className="flex justify-between text-slate-400 text-[11px]">
+                        <span>0 m³ (No consumption — no baseline charge or calculations):</span>
+                        <span className="font-mono tabular-nums font-semibold text-emerald-400">₱0.00</span>
                       </div>
-                    ))}
+                    ) : (
+                      calculatedBill.tiers.map((t) => (
+                        <div key={t.tierNumber} className="flex justify-between text-slate-400 text-[11px]">
+                          <span>
+                            {t.range}{' '}
+                            {t.isFixed
+                              ? '(Flat Minimum)'
+                              : `(${t.volumeUsed} m³ × ₱${t.ratePerM3.toFixed(2)}/m³)`}:
+                          </span>
+                          <span className="font-mono tabular-nums font-semibold text-slate-200">₱{t.subtotal.toFixed(2)}</span>
+                        </div>
+                      ))
+                    )}
                     <div className="pt-1.5 border-t border-slate-800/80 flex justify-between text-slate-300">
                       <span>Basic Water Charge ({calcUsage} m³):</span>
                       <span className="font-mono tabular-nums font-bold text-slate-100">₱{calculatedBill.basicCharge.toFixed(2)}</span>

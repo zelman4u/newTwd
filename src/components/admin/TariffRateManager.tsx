@@ -140,7 +140,7 @@ export const TariffRateManager: React.FC<TariffRateManagerProps> = ({
   const proposedResMin = formConfig.residential.baseMinCharge;
   const proposedCommMin = formConfig.commercial.baseMinCharge;
 
-  // Directly update 0–10 m³ Minimum Charge (flat ₱)
+  // Directly update 1–10 m³ Minimum Charge (flat ₱; 0 m³ = ₱0.00)
   const applyMinimumChargeForClass = (cls: 'Residential' | 'Commercial', newMin: number) => {
     const clean = Math.max(0, Math.round((Number.isFinite(newMin) ? newMin : 0) * 100) / 100);
     setFormConfig((prev) =>
@@ -150,7 +150,7 @@ export const TariffRateManager: React.FC<TariffRateManagerProps> = ({
     );
   };
 
-  // Uniform +₱/m³ adjustment: adds +10×hike to the 0–10 m³ flat minimum and +hike to every excess m³ tier
+  // Uniform +₱/m³ adjustment: adds +10×hike to the 1–10 m³ flat minimum and +hike to every excess m³ tier
   const recomputeQuickFlat = (hikePerM3: number, scope: TargetScope) => {
     const safeHike = Number.isFinite(hikePerM3) ? Math.max(-50, Math.min(500, hikePerM3)) : 0;
     setQuickFlatValue(safeHike);
@@ -254,7 +254,7 @@ export const TariffRateManager: React.FC<TariffRateManagerProps> = ({
       latePaymentSurchargeRate: DEFAULT_TARIFF_CONFIG.latePaymentSurchargeRate,
     }));
     toast.info(
-      `Loaded official LWUA baseline: Residential ₱${DEFAULT_TARIFF_CONFIG.residential.baseMinCharge.toFixed(2)} min (0–10 m³) and Commercial ₱${DEFAULT_TARIFF_CONFIG.commercial.baseMinCharge.toFixed(2)} min (0–10 m³).`
+      `Loaded official LWUA baseline: 0 m³ = ₱0.00; Residential ₱${DEFAULT_TARIFF_CONFIG.residential.baseMinCharge.toFixed(2)} min (1–10 m³) and Commercial ₱${DEFAULT_TARIFF_CONFIG.commercial.baseMinCharge.toFixed(2)} min (1–10 m³).`
     );
   };
 
@@ -320,8 +320,8 @@ export const TariffRateManager: React.FC<TariffRateManagerProps> = ({
             : targetScope === 'Commercial'
               ? 'Commercial'
               : 'District-Wide';
-        const resLine = `Residential: ₱${rCfg.baseMinCharge.toFixed(2)} minimum (0–10 m³), excess ₱${rCfg.tier1_rate.toFixed(2)}–₱${rCfg.tier5_rate.toFixed(2)}/m³`;
-        const commLine = `Commercial: ₱${cCfg.baseMinCharge.toFixed(2)} minimum (0–10 m³), excess ₱${cCfg.tier1_rate.toFixed(2)}–₱${cCfg.tier5_rate.toFixed(2)}/m³`;
+        const resLine = `Residential: ₱${rCfg.baseMinCharge.toFixed(2)} minimum (1–10 m³; 0 m³ = ₱0.00), excess ₱${rCfg.tier1_rate.toFixed(2)}–₱${rCfg.tier5_rate.toFixed(2)}/m³`;
+        const commLine = `Commercial: ₱${cCfg.baseMinCharge.toFixed(2)} minimum (1–10 m³; 0 m³ = ₱0.00), excess ₱${cCfg.tier1_rate.toFixed(2)}–₱${cCfg.tier5_rate.toFixed(2)}/m³`;
         const summaryMsg = `Pursuant to Board Resolution ${finalConfig.resolutionNumber}, water rates effective ${finalConfig.effectiveDate} apply to meter readings and unpaid statements on or after ${finalConfig.effectiveDate} (${
           targetScope === 'Commercial'
             ? commLine
@@ -347,7 +347,7 @@ export const TariffRateManager: React.FC<TariffRateManagerProps> = ({
         const newAnn: Announcement = {
           id: `ann-tariff-${Date.now()}`,
           title: `District Advisory: Water Tariff Rate Adjustment (${finalConfig.resolutionNumber})`,
-          content: `Notice to all Tagoloan Water District Consumers: Effective ${finalConfig.effectiveDate}, the LWUA progressive water tariff schedule under ${finalConfig.resolutionNumber} is active. Residential: ₱${rCfg.baseMinCharge.toFixed(2)} minimum (0–10 m³) + ₱${rCfg.tier1_rate.toFixed(2)}/₱${rCfg.tier2_rate.toFixed(2)}/₱${rCfg.tier3_rate.toFixed(2)}/₱${rCfg.tier4_rate.toFixed(2)}/₱${rCfg.tier5_rate.toFixed(2)} per excess m³. Commercial: ₱${cCfg.baseMinCharge.toFixed(2)} minimum (0–10 m³) + ₱${cCfg.tier1_rate.toFixed(2)}/₱${cCfg.tier2_rate.toFixed(2)}/₱${cCfg.tier3_rate.toFixed(2)}/₱${cCfg.tier4_rate.toFixed(2)}/₱${cCfg.tier5_rate.toFixed(2)} per excess m³. Settled receipts remain unchanged.`,
+          content: `Notice to all Tagoloan Water District Consumers: Effective ${finalConfig.effectiveDate}, the LWUA progressive water tariff schedule under ${finalConfig.resolutionNumber} is active. Zero consumption (0 m³) has no charge (₱0.00). Residential: ₱${rCfg.baseMinCharge.toFixed(2)} minimum (1–10 m³) + ₱${rCfg.tier1_rate.toFixed(2)}/₱${rCfg.tier2_rate.toFixed(2)}/₱${rCfg.tier3_rate.toFixed(2)}/₱${rCfg.tier4_rate.toFixed(2)}/₱${rCfg.tier5_rate.toFixed(2)} per excess m³. Commercial: ₱${cCfg.baseMinCharge.toFixed(2)} minimum (1–10 m³) + ₱${cCfg.tier1_rate.toFixed(2)}/₱${cCfg.tier2_rate.toFixed(2)}/₱${cCfg.tier3_rate.toFixed(2)}/₱${cCfg.tier4_rate.toFixed(2)}/₱${cCfg.tier5_rate.toFixed(2)} per excess m³. Settled receipts remain unchanged.`,
           category: 'info',
           date: new Date().toLocaleDateString('en-US', {
             month: 'short',
@@ -447,7 +447,7 @@ export const TariffRateManager: React.FC<TariffRateManagerProps> = ({
               <span aria-hidden="true">·</span>
               <span>Effective {activeTariff.effectiveDate}</span>
               <span aria-hidden="true">·</span>
-              <span>LWUA Minimum (0–10 m³) + Progressive Excess Tiers · Syncs live to Portals &amp; Landing Page</span>
+              <span>0 m³ = ₱0.00 · LWUA Minimum (1–10 m³) + Progressive Excess Tiers · Syncs live to Portals &amp; Landing Page</span>
             </div>
           </div>
 
@@ -467,7 +467,7 @@ export const TariffRateManager: React.FC<TariffRateManagerProps> = ({
           <div className="pb-4 sm:pb-0 sm:pr-6 flex items-center justify-between gap-4">
             <div className="space-y-0.5">
               <span className="text-xs font-semibold text-slate-400 block">
-                Residential Minimum (0 – 10 m³)
+                Residential Minimum (1 – 10 m³)
               </span>
               <div className="flex items-baseline gap-2">
                 <span className="text-2xl font-bold font-mono tabular-nums text-emerald-400">
@@ -481,16 +481,16 @@ export const TariffRateManager: React.FC<TariffRateManagerProps> = ({
             </div>
             <div className="text-right text-xs text-slate-400 space-y-0.5">
               <div className="font-mono tabular-nums text-slate-200">
-                0–10 m³ = ₱{activeRes10.toFixed(2)}
+                1–10 m³ = ₱{activeRes10.toFixed(2)}
               </div>
-              <div>{residentialConsumersCount} accounts</div>
+              <div>0 m³ = ₱0.00 · {residentialConsumersCount} accounts</div>
             </div>
           </div>
 
           <div className="pt-4 sm:pt-0 sm:pl-6 flex items-center justify-between gap-4">
             <div className="space-y-0.5">
               <span className="text-xs font-semibold text-slate-400 block">
-                Commercial Minimum (0 – 10 m³)
+                Commercial Minimum (1 – 10 m³)
               </span>
               <div className="flex items-baseline gap-2">
                 <span className="text-2xl font-bold font-mono tabular-nums text-sky-400">
@@ -504,9 +504,9 @@ export const TariffRateManager: React.FC<TariffRateManagerProps> = ({
             </div>
             <div className="text-right text-xs text-slate-400 space-y-0.5">
               <div className="font-mono tabular-nums text-slate-200">
-                0–10 m³ = ₱{activeComm10.toFixed(2)}
+                1–10 m³ = ₱{activeComm10.toFixed(2)}
               </div>
-              <div>{commercialConsumersCount} accounts</div>
+              <div>0 m³ = ₱0.00 · {commercialConsumersCount} accounts</div>
             </div>
           </div>
         </div>
@@ -592,7 +592,7 @@ export const TariffRateManager: React.FC<TariffRateManagerProps> = ({
             <div>
               <h3 className="text-sm font-bold text-white">02. Set Water Tariff Schedule</h3>
               <p className="text-xs text-slate-400 mt-0.5">
-                0–10 m³ is billed as a flat minimum charge; usage from 11 m³ onward is billed per cubic meter by tier.
+                0 m³ has no charge (₱0.00); 1–10 m³ is billed as a flat minimum charge; usage from 11 m³ onward is billed per cubic meter by tier.
               </p>
             </div>
 
@@ -639,8 +639,15 @@ export const TariffRateManager: React.FC<TariffRateManagerProps> = ({
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-800/80 font-mono tabular-nums">
+                          <tr className="bg-slate-950/60">
+                            <td className="px-3.5 py-2 font-sans text-slate-300 font-semibold">0 m³ (No Consumption)</td>
+                            <td className="px-3.5 py-2 font-sans text-[11px] text-slate-400">No Charge</td>
+                            <td className="px-3.5 py-2 text-right text-slate-400">₱0.00</td>
+                            <td className="px-3.5 py-2 text-right font-bold text-slate-300">₱0.00</td>
+                            <td className="px-3.5 py-2 text-right text-slate-500">—</td>
+                          </tr>
                           {[
-                            { label: '0 – 10 m³ (Minimum)', basis: 'Flat Minimum', key: 'baseMinCharge' as const, cur: activeTariff.residential.baseMinCharge, val: formConfig.residential.baseMinCharge, step: '1' },
+                            { label: '1 – 10 m³ (Minimum)', basis: 'Flat Minimum', key: 'baseMinCharge' as const, cur: activeTariff.residential.baseMinCharge, val: formConfig.residential.baseMinCharge, step: '1' },
                             { label: '11 – 20 m³', basis: 'Per m³', key: 'tier1_rate' as const, cur: activeTariff.residential.tier1_rate, val: formConfig.residential.tier1_rate, step: '0.50' },
                             { label: '21 – 30 m³', basis: 'Per m³', key: 'tier2_rate' as const, cur: activeTariff.residential.tier2_rate, val: formConfig.residential.tier2_rate, step: '0.50' },
                             { label: '31 – 40 m³', basis: 'Per m³', key: 'tier3_rate' as const, cur: activeTariff.residential.tier3_rate, val: formConfig.residential.tier3_rate, step: '0.50' },
@@ -721,8 +728,15 @@ export const TariffRateManager: React.FC<TariffRateManagerProps> = ({
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-800/80 font-mono tabular-nums">
+                          <tr className="bg-slate-950/60">
+                            <td className="px-3.5 py-2 font-sans text-slate-300 font-semibold">0 m³ (No Consumption)</td>
+                            <td className="px-3.5 py-2 font-sans text-[11px] text-slate-400">No Charge</td>
+                            <td className="px-3.5 py-2 text-right text-slate-400">₱0.00</td>
+                            <td className="px-3.5 py-2 text-right font-bold text-slate-300">₱0.00</td>
+                            <td className="px-3.5 py-2 text-right text-slate-500">—</td>
+                          </tr>
                           {[
-                            { label: '0 – 10 m³ (Minimum)', basis: 'Flat Minimum', key: 'baseMinCharge' as const, cur: activeTariff.commercial.baseMinCharge, val: formConfig.commercial.baseMinCharge, step: '1' },
+                            { label: '1 – 10 m³ (Minimum)', basis: 'Flat Minimum', key: 'baseMinCharge' as const, cur: activeTariff.commercial.baseMinCharge, val: formConfig.commercial.baseMinCharge, step: '1' },
                             { label: '11 – 20 m³', basis: 'Per m³', key: 'tier1_rate' as const, cur: activeTariff.commercial.tier1_rate, val: formConfig.commercial.tier1_rate, step: '0.50' },
                             { label: '21 – 30 m³', basis: 'Per m³', key: 'tier2_rate' as const, cur: activeTariff.commercial.tier2_rate, val: formConfig.commercial.tier2_rate, step: '0.50' },
                             { label: '31 – 40 m³', basis: 'Per m³', key: 'tier3_rate' as const, cur: activeTariff.commercial.tier3_rate, val: formConfig.commercial.tier3_rate, step: '0.50' },
@@ -795,7 +809,7 @@ export const TariffRateManager: React.FC<TariffRateManagerProps> = ({
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 py-3 border-b border-slate-800/80">
                     <div>
                       <span className="text-xs font-bold text-white block">
-                        Residential Minimum Charge (0 – 10 m³ flat)
+                        Residential Minimum Charge (1 – 10 m³ flat)
                       </span>
                       <span className="text-[11px] text-slate-400 font-mono tabular-nums">
                         Current: ₱{activeResMin.toFixed(2)}
@@ -841,7 +855,7 @@ export const TariffRateManager: React.FC<TariffRateManagerProps> = ({
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 py-3 border-b border-slate-800/80">
                     <div>
                       <span className="text-xs font-bold text-white block">
-                        Commercial Minimum Charge (0 – 10 m³ flat)
+                        Commercial Minimum Charge (1 – 10 m³ flat)
                       </span>
                       <span className="text-[11px] text-slate-400 font-mono tabular-nums">
                         Current: ₱{activeCommMin.toFixed(2)}
@@ -884,7 +898,7 @@ export const TariffRateManager: React.FC<TariffRateManagerProps> = ({
                 )}
 
                 <p className="text-[11px] text-slate-400">
-                  Covers all consumption from 0 to 10 m³ as a flat minimum charge. Use the Tier Table tab to edit excess tiers (11–20 m³ up to 51+ m³).
+                  0 m³ has no charge (₱0.00). The flat minimum charge covers consumption from 1 to 10 m³. Use the Tier Table tab to edit excess tiers (11–20 m³ up to 51+ m³).
                 </p>
               </div>
             )}
@@ -911,7 +925,7 @@ export const TariffRateManager: React.FC<TariffRateManagerProps> = ({
 
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2">
                   <label className="text-xs font-semibold text-slate-300">
-                    Adds +10× to 0–10 m³ minimum &amp; +₱/m³ to each excess tier:
+                    Adds +10× to 1–10 m³ minimum &amp; +₱/m³ to each excess tier:
                   </label>
                   <div className="flex items-center bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 w-full sm:w-44">
                     <span className="text-xs font-bold text-slate-400 mr-1.5">₱</span>
@@ -1123,19 +1137,26 @@ export const TariffRateManager: React.FC<TariffRateManagerProps> = ({
 
             {/* Active Tier Breakdown for Selected Usage */}
             <div className="border-t border-slate-800 pt-4 space-y-1.5 text-[11px]">
-              {newBreakdown.tiers.map((t) => (
-                <div key={t.tierNumber} className="flex items-center justify-between text-slate-400">
-                  <span>
-                    {t.range}{' '}
-                    {t.isFixed
-                      ? '(Flat Min)'
-                      : `(${t.volumeUsed} m³ × ₱${t.ratePerM3.toFixed(2)})`}
-                  </span>
-                  <span className="font-mono tabular-nums text-slate-200 font-semibold">
-                    ₱{t.subtotal.toFixed(2)}
-                  </span>
+              {newBreakdown.tiers.length === 0 ? (
+                <div className="flex items-center justify-between text-slate-400">
+                  <span>0 m³ (No consumption — no minimum charge or tax)</span>
+                  <span className="font-mono tabular-nums text-emerald-400 font-semibold">₱0.00</span>
                 </div>
-              ))}
+              ) : (
+                newBreakdown.tiers.map((t) => (
+                  <div key={t.tierNumber} className="flex items-center justify-between text-slate-400">
+                    <span>
+                      {t.range}{' '}
+                      {t.isFixed
+                        ? '(Flat Min)'
+                        : `(${t.volumeUsed} m³ × ₱${t.ratePerM3.toFixed(2)})`}
+                    </span>
+                    <span className="font-mono tabular-nums text-slate-200 font-semibold">
+                      ₱{t.subtotal.toFixed(2)}
+                    </span>
+                  </div>
+                ))
+              )}
             </div>
 
             {/* Crisp Itemized Comparison Ledger */}
@@ -1256,7 +1277,7 @@ export const TariffRateManager: React.FC<TariffRateManagerProps> = ({
               ...(targetScope === 'both' || targetScope === 'Residential'
                 ? [
                     {
-                      label: 'Residential Min (0–10 m³)',
+                      label: 'Residential Min (1–10 m³)',
                       value: `₱${activeResMin.toFixed(2)} → ₱${proposedResMin.toFixed(2)}`,
                       tone: 'success' as const,
                       mono: true,
@@ -1266,7 +1287,7 @@ export const TariffRateManager: React.FC<TariffRateManagerProps> = ({
               ...(targetScope === 'both' || targetScope === 'Commercial'
                 ? [
                     {
-                      label: 'Commercial Min (0–10 m³)',
+                      label: 'Commercial Min (1–10 m³)',
                       value: `₱${activeCommMin.toFixed(2)} → ₱${proposedCommMin.toFixed(2)}`,
                       tone: 'info' as const,
                       mono: true,

@@ -902,10 +902,10 @@ export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> =
 
     aggregatedData.periodReadings.forEach(r => {
       const m3 = Math.max(0, Number(r.consumption) || 0);
-      if (m3 <= 10) lifelineCount++;
-      else if (m3 <= 20) normalCount++;
-      else if (m3 <= 30) highCount++;
-      else intensiveCount++;
+      if (m3 > 0 && m3 <= 10) lifelineCount++;
+      else if (m3 > 10 && m3 <= 20) normalCount++;
+      else if (m3 > 20 && m3 <= 30) highCount++;
+      else if (m3 > 30) intensiveCount++;
     });
 
     const totalReadCount = Math.max(1, aggregatedData.periodReadings.length);
@@ -2551,7 +2551,7 @@ export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> =
                 </div>
 
                 <div className="bg-slate-950 p-3.5 rounded-xl border border-slate-800 flex flex-col justify-between min-w-0">
-                  <span className="text-[10px] uppercase font-semibold tracking-wider text-slate-400 truncate">Lifeline Brackets (0 - 10 m³)</span>
+                  <span className="text-[10px] uppercase font-semibold tracking-wider text-slate-400 truncate">Lifeline Brackets (1 - 10 m³)</span>
                   <div className="text-lg font-bold font-mono tabular-nums text-amber-300 mt-1.5 leading-none">
                     {consumptionTrendData.lifelinePct}% ({consumptionTrendData.lifelineCount} accts)
                   </div>

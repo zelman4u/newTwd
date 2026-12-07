@@ -5258,7 +5258,7 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
                   </h4>
                   <p className="text-sm text-slate-300 max-w-2xl leading-[1.6]">
                     LWUA progressive rate under Board Resolution {activeTariff.resolutionNumber}:{' '}
-                    {consumerRecord?.consumerType === 'Commercial' ? 'Commercial' : 'Domestic / Residential'} minimum (0–10 m³) is{' '}
+                    0 m³ has no charge (₱0.00); {consumerRecord?.consumerType === 'Commercial' ? 'Commercial' : 'Domestic / Residential'} minimum (1–10 m³) is{' '}
                     <strong className="text-emerald-400 font-mono tabular-nums">
                       ₱{(consumerRecord?.consumerType === 'Commercial' ? activeTariff.commercial.baseMinCharge : activeTariff.residential.baseMinCharge).toFixed(2)}
                     </strong>{' '}
@@ -8896,6 +8896,35 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
                 <span className="text-slate-400 font-sans">Water Meter Tag:</span>
                 <span className="font-bold text-sky-400 print:text-blue-700">{receiptDetailModal.meterNumber}</span>
               </div>
+              {(() => {
+                const resolvedPres =
+                  typeof receiptDetailModal.presentReading === 'number' && receiptDetailModal.presentReading > 0
+                    ? receiptDetailModal.presentReading
+                    : typeof receiptDetailModal.currentReading === 'number' && receiptDetailModal.currentReading > 0
+                      ? receiptDetailModal.currentReading
+                      : receiptDetailModal.presentReading ?? receiptDetailModal.currentReading;
+                const odo = computeOdometerConsumption(
+                  receiptDetailModal.previousReading,
+                  resolvedPres,
+                  receiptDetailModal.consumption
+                );
+                return (
+                  <>
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-400 font-sans">Meter Reading:</span>
+                      <span className="font-bold text-slate-200 print:text-slate-800">
+                        {formatOdometerReading(odo.previousReading)} → {formatOdometerReading(odo.currentReading)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-400 font-sans">Net Usage:</span>
+                      <span className="font-black text-sky-400 print:text-blue-700">
+                        {odo.consumption} m³
+                      </span>
+                    </div>
+                  </>
+                );
+              })()}
               <div className="flex justify-between gap-2">
                 <span className="text-slate-400 font-sans">Method:</span>
                 <span className="font-bold text-slate-200 print:text-slate-800 uppercase">{receiptDetailModal.paymentMethod || 'Online Gateway'}</span>
@@ -8973,6 +9002,17 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
                   setIsDownloadingReceiptPdf(true);
                   try {
                     const st = getCanonicalBillSettlement(receiptDetailModal, consumerRecord.consumerType);
+                    const resolvedPres =
+                      typeof receiptDetailModal.presentReading === 'number' && receiptDetailModal.presentReading > 0
+                        ? receiptDetailModal.presentReading
+                        : typeof receiptDetailModal.currentReading === 'number' && receiptDetailModal.currentReading > 0
+                          ? receiptDetailModal.currentReading
+                          : receiptDetailModal.presentReading ?? receiptDetailModal.currentReading;
+                    const odo = computeOdometerConsumption(
+                      receiptDetailModal.previousReading,
+                      resolvedPres,
+                      receiptDetailModal.consumption
+                    );
                     await downloadOfficialReceiptPdf({
                       orNumber: receiptDetailModal.orNumber || receiptDetailModal.paymentReference || `OR-${receiptDetailModal.id}`,
                       cashierName: receiptDetailModal.cashierName || 'Official TWD Cashier',
@@ -8984,6 +9024,9 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
                       address: consumerRecord.address,
                       barangay: consumerRecord.barangay,
                       meterNumber: receiptDetailModal.meterNumber || consumerRecord.meterNumber,
+                      consumption: odo.consumption,
+                      previousReading: odo.previousReading,
+                      presentReading: odo.currentReading,
                       basicCharge: st.basicCharge,
                       franchiseTax: st.franchiseTax,
                       arrears: st.arrears,
@@ -9272,9 +9315,14 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
                 <tbody className="divide-y divide-slate-800 font-medium text-slate-200">
                   {consumerRecord?.consumerType === 'Commercial' ? (
                     <>
+                      <tr className="bg-slate-950/60">
+                        <td className="py-2 px-3.5 font-semibold text-slate-300">No Consumption (No Charge)</td>
+                        <td className="py-2 px-3.5 text-slate-400 font-mono tabular-nums">0 m³</td>
+                        <td className="py-2 px-3.5 text-right font-mono tabular-nums font-bold text-slate-300">₱0.00</td>
+                      </tr>
                       <tr className="bg-blue-950/40">
                         <td className="py-2 px-3.5 font-bold text-white">Minimum Charge (Flat)</td>
-                        <td className="py-2 px-3.5 text-slate-400 font-mono tabular-nums">0 – 10 m³</td>
+                        <td className="py-2 px-3.5 text-slate-400 font-mono tabular-nums">1 – 10 m³</td>
                         <td className="py-2 px-3.5 text-right font-mono tabular-nums font-bold text-blue-400">₱{activeTariff.commercial.baseMinCharge.toFixed(2)}</td>
                       </tr>
                       <tr className="hover:bg-slate-850">
@@ -9305,9 +9353,14 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
                     </>
                   ) : (
                     <>
+                      <tr className="bg-slate-950/60">
+                        <td className="py-2 px-3.5 font-semibold text-slate-300">No Consumption (No Charge)</td>
+                        <td className="py-2 px-3.5 text-slate-400 font-mono tabular-nums">0 m³</td>
+                        <td className="py-2 px-3.5 text-right font-mono tabular-nums font-bold text-slate-300">₱0.00</td>
+                      </tr>
                       <tr className="bg-emerald-950/40">
                         <td className="py-2 px-3.5 font-bold text-white">Minimum Charge (Flat)</td>
-                        <td className="py-2 px-3.5 text-slate-400 font-mono tabular-nums">0 – 10 m³</td>
+                        <td className="py-2 px-3.5 text-slate-400 font-mono tabular-nums">1 – 10 m³</td>
                         <td className="py-2 px-3.5 text-right font-mono tabular-nums font-bold text-emerald-400">₱{activeTariff.residential.baseMinCharge.toFixed(2)}</td>
                       </tr>
                       <tr className="hover:bg-slate-850">
@@ -9342,7 +9395,7 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400 font-mono tabular-nums">
-              <span>Residential Min: <strong className="text-emerald-400">₱{activeTariff.residential.baseMinCharge.toFixed(2)}</strong> · Commercial Min: <strong className="text-blue-400">₱{activeTariff.commercial.baseMinCharge.toFixed(2)}</strong> (0–10 m³)</span>
+              <span>0 m³ = <strong className="text-slate-200">₱0.00</strong> · Residential Min: <strong className="text-emerald-400">₱{activeTariff.residential.baseMinCharge.toFixed(2)}</strong> · Commercial Min: <strong className="text-blue-400">₱{activeTariff.commercial.baseMinCharge.toFixed(2)}</strong> (1–10 m³)</span>
               <span>Franchise Tax: <strong className="text-slate-200">{(activeTariff.franchiseTaxRate * 100).toFixed(0)}%</strong> · Late Penalty: <strong className="text-slate-200">{(activeTariff.latePaymentSurchargeRate * 100).toFixed(0)}%</strong></span>
             </div>
           </div>

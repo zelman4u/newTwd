@@ -4688,7 +4688,7 @@ const DEFAULT_SERVER_TARIFF_CONFIG = {
   effectiveDate: "November 10, 2026",
   resolutionNumber: "TWD-BR-2026-72",
   memoNotes:
-    "Official Tagoloan Water District LWUA Progressive Tariff Schedule under Board Resolution TWD-BR-2026-72: Residential ₱150.00 minimum (0–10 m³) + ₱16.00/₱17.50/₱19.50/₱22.00/₱25.00 per excess m³; Commercial ₱300.00 minimum (0–10 m³) + ₱32.00/₱35.00/₱39.00/₱44.00/₱50.00 per excess m³; 2% Franchise Tax and 10% Late Payment Penalty.",
+    "Official Tagoloan Water District LWUA Progressive Tariff Schedule under Board Resolution TWD-BR-2026-72: 0 m³ = ₱0.00 (no baseline charge); Residential ₱150.00 minimum (1–10 m³) + ₱16.00/₱17.50/₱19.50/₱22.00/₱25.00 per excess m³; Commercial ₱300.00 minimum (1–10 m³) + ₱32.00/₱35.00/₱39.00/₱44.00/₱50.00 per excess m³; 2% Franchise Tax and 10% Late Payment Penalty.",
   residential: {
     ratePerM3: 16.0,
     baseMinCharge: 150.0,
@@ -4800,11 +4800,14 @@ function calculateWaterTariffServer(
   tariffVersion?: number
 ): number {
   const usage = Math.max(0, Number(consumption || 0));
+  // Zero consumption incurs ₱0.00 — no baseline minimum charge and no calculations
+  if (usage <= 0) return 0;
+
   const isComm = String(classification || "").toLowerCase().includes("comm");
   const safeCfg = inMemoryTariffConfig ? sanitizeServerTariffConfig(inMemoryTariffConfig) : DEFAULT_SERVER_TARIFF_CONFIG;
   const classCfg = isComm ? safeCfg.commercial : safeCfg.residential;
 
-  // 0 – 10 m³ flat minimum charge (including 0 m³)
+  // 1 – 10 m³ flat minimum charge
   let total = typeof classCfg?.baseMinCharge === "number" ? classCfg.baseMinCharge : isComm ? 300.0 : 150.0;
   let remaining = Math.max(0, usage - 10);
   if (remaining <= 0) return Math.round(total * 100) / 100;
@@ -11166,6 +11169,15 @@ function tryMathAndTariffCalculation(text: string, lang: "ceb" | "tl" | "en"): s
   if (m3Match) {
     const vol = parseFloat(m3Match[1]);
     if (!isNaN(vol) && vol >= 0 && vol < 1000) {
+      if (vol <= 0) {
+        if (lang === "ceb") {
+          return `Para sa **0 m³** nga konsumo: **₱0.00** (walay minimum baseline charge, franchise tax, o kwenta kung walay konsumo). 💧`;
+        }
+        if (lang === "tl") {
+          return `Para sa **0 m³** na konsumo: **₱0.00** (walang minimum baseline charge, franchise tax, o kalkulasyon kapag zero ang konsumo). 💧`;
+        }
+        return `For **0 m³** consumption: **₱0.00** (no minimum baseline charge, franchise tax, or calculations apply when usage is zero). 💧`;
+      }
       const cfg = inMemoryTariffConfig ? sanitizeServerTariffConfig(inMemoryTariffConfig) : DEFAULT_SERVER_TARIFF_CONFIG;
       const rCfg = cfg.residential;
       const base = rCfg.baseMinCharge;
@@ -11194,7 +11206,7 @@ function tryMathAndTariffCalculation(text: string, lang: "ceb" | "tl" | "en"): s
       if (lang === "ceb") {
         return `Ania ang opisyal nga kwenta sa konsumo nga **${vol} m³ (metro kubiko)** alang sa Residential connection:
 
-1. **0 – 10 m³ (Minimum Charge):** ₱${base.toFixed(2)}
+1. **1 – 10 m³ (Minimum Charge):** ₱${base.toFixed(2)}
 ${tierLines}
 - **Subtotal (Basic Water Charge):** ₱${subtotal.toFixed(2)}
 - **2% Franchise Tax:** ₱${franchiseTax.toFixed(2)}
@@ -11205,7 +11217,7 @@ ${tierLines}
       if (lang === "tl") {
         return `Narito po ang opisyal na kalkulasyon para sa konsumong **${vol} m³ (cubic meters)** sa Residential connection:
 
-1. **0 – 10 m³ (Minimum Charge):** ₱${base.toFixed(2)}
+1. **1 – 10 m³ (Minimum Charge):** ₱${base.toFixed(2)}
 ${tierLines}
 - **Subtotal (Basic Water Charge):** ₱${subtotal.toFixed(2)}
 - **2% Franchise Tax:** ₱${franchiseTax.toFixed(2)}
@@ -11215,7 +11227,7 @@ ${tierLines}
       }
       return `Here is the official calculation for **${vol} m³ (cubic meters)** consumption on a Residential line:
 
-1. **0 – 10 m³ (Minimum Charge):** ₱${base.toFixed(2)}
+1. **1 – 10 m³ (Minimum Charge):** ₱${base.toFixed(2)}
 ${tierLines}
 - **Subtotal (Basic Water Charge):** ₱${subtotal.toFixed(2)}
 - **2% Franchise Tax:** ₱${franchiseTax.toFixed(2)}

@@ -10,7 +10,7 @@ import {
   getReadingTotalAssessment,
   getCanonicalBillSettlement,
 } from './tariffCalculator';
-import { formatOdometerReading } from './odometer';
+import { computeOdometerConsumption, formatOdometerReading } from './odometer';
 
 const OFFICIAL_LOGO_URL = 'https://lh3.googleusercontent.com/d/1R8aOCfamLWF4BN_r3Nk02-6juOR6Zqjg';
 const FALLBACK_LOGO_URL = 'https://drive.google.com/thumbnail?id=1R8aOCfamLWF4BN_r3Nk02-6juOR6Zqjg&sz=w500';
@@ -154,9 +154,16 @@ export async function downloadWaterBillingNoticePdf(params: {
     const assessment = getReadingTotalAssessment(reading, cls);
     const settlement = getCanonicalBillSettlement(reading, cls);
 
-    const prevReading = reading.previousReading ?? 0;
-    const currReading = reading.currentReading ?? reading.presentReading ?? 0;
-    const consumption = reading.consumption ?? Math.max(0, currReading - prevReading);
+    const resolvedDial =
+      typeof reading.presentReading === 'number' && reading.presentReading > 0
+        ? reading.presentReading
+        : typeof reading.currentReading === 'number' && reading.currentReading > 0
+          ? reading.currentReading
+          : reading.presentReading ?? reading.currentReading;
+    const odo = computeOdometerConsumption(reading.previousReading, resolvedDial, reading.consumption);
+    const prevReading = odo.previousReading;
+    const currReading = odo.currentReading;
+    const consumption = odo.consumption;
 
     let cursorY = 48;
     autoTable(doc, {
@@ -175,7 +182,7 @@ export async function downloadWaterBillingNoticePdf(params: {
           `Due Date: ${reading.dueDate || 'Upon Receipt'}\n` +
           `Previous Reading: ${formatOdometerReading(prevReading)} m³\n` +
           `Present Reading: ${formatOdometerReading(currReading)} m³\n` +
-          `Total Consumption: ${consumption} m³`
+          `Net Usage: ${consumption} m³`
         ]
       ],
       theme: 'grid',
@@ -193,9 +200,11 @@ export async function downloadWaterBillingNoticePdf(params: {
       body: [
         [
           'Basic Water Charge',
-          consumption <= 10
-            ? `LWUA Minimum Charge (0–10 m³ flat · ${consumption} m³ used)`
-            : `LWUA Minimum (0–10 m³) + ${consumption - 10} m³ progressive excess (${consumption} m³ total)`,
+          consumption <= 0
+            ? 'No water consumption (0 m³ — PHP 0.00, no baseline minimum charge)'
+            : consumption <= 10
+              ? `LWUA Minimum Charge (1–10 m³ flat · ${consumption} m³ used)`
+              : `LWUA Minimum (1–10 m³) + ${consumption - 10} m³ progressive excess (${consumption} m³ total)`,
           `PHP ${assessment.basicCharge.toFixed(2)}`
         ],
         [
@@ -331,6 +340,9 @@ export async function downloadOfficialReceiptPdf(params: {
   address?: string;
   barangay?: string;
   meterNumber?: string;
+  consumption?: number;
+  previousReading?: number;
+  presentReading?: number;
   basicCharge: number;
   franchiseTax: number;
   arrears: number;
@@ -410,6 +422,13 @@ export async function downloadOfficialReceiptPdf(params: {
     const cashier = params.cashierName || 'Official TWD Cashier';
     const method = params.paymentMethod || 'Cash Payment';
 
+    const hasUsageMeta = typeof params.consumption === 'number' && Number.isFinite(params.consumption);
+    const hasReadingSpan =
+      typeof params.previousReading === 'number' &&
+      Number.isFinite(params.previousReading) &&
+      typeof params.presentReading === 'number' &&
+      Number.isFinite(params.presentReading);
+
     let cursorY = 48;
     autoTable(doc, {
       startY: cursorY,
@@ -421,7 +440,11 @@ export async function downloadOfficialReceiptPdf(params: {
           `Account Name: ${params.consumerName}\n` +
           `Service Address: ${params.address || params.barangay || 'Tagoloan'}\n` +
           `Barangay: ${params.barangay || 'Tagoloan'}\n` +
-          `Meter Tag: ${params.meterNumber || 'Verified'}`,
+          `Meter Tag: ${params.meterNumber || 'Verified'}` +
+          (hasReadingSpan
+            ? `\nMeter Reading: ${formatOdometerReading(params.previousReading)} -> ${formatOdometerReading(params.presentReading)}`
+            : '') +
+          (hasUsageMeta ? `\nNet Usage: ${Math.max(0, Math.round(params.consumption!))} m³` : ''),
           `Official Receipt: ${params.orNumber}\n` +
           `Payment Date: ${payDate}\n` +
           `Cashier Staff: ${cashier}\n` +

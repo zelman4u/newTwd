@@ -109,10 +109,18 @@ export function computeBillBreakdown(
   const typeAbbrev = isComm ? 'COMM' : 'RES';
   const schedule = resolveScheduleForReading(reading, isComm);
   
+  const resolvedPresent = reading
+    ? typeof reading.presentReading === 'number' && reading.presentReading > 0
+      ? reading.presentReading
+      : typeof reading.currentReading === 'number' && reading.currentReading > 0
+        ? reading.currentReading
+        : reading.presentReading ?? reading.currentReading
+    : 0;
+
   const odo = reading
     ? computeOdometerConsumption(
         reading.previousReading,
-        reading.presentReading ?? reading.currentReading,
+        resolvedPresent,
         reading.consumption
       )
     : { previousReading: 0, currentReading: 0, consumption: 0, rolledOver: false };
@@ -624,21 +632,31 @@ export const BillDetails: React.FC<BillDetailsProps> = ({
 
           {/* Meter Reading & Consumption Box with Explicit Column Widths */}
           <div className="py-3.5 border-b-2 border-dashed border-slate-800 print:border-slate-300">
-            <table className="w-full text-xs">
+            <table className="w-full table-fixed text-xs">
               <thead>
                 <tr className="text-slate-400 print:text-slate-600 font-bold border-b border-slate-800 print:border-slate-300">
-                  <th className="text-left pb-1.5 w-1/4">Previous Reading</th>
-                  <th className="text-center pb-1.5 w-1/4">Present Reading</th>
-                  <th className="text-center pb-1.5 w-1/4">Current Index</th>
-                  <th className="text-right pb-1.5 w-1/4">Net Usage</th>
+                  <th className="text-left pb-1.5 pr-2 w-1/4">Previous Reading</th>
+                  <th className="text-center pb-1.5 px-2 w-1/4">Present Reading</th>
+                  <th className="text-center pb-1.5 px-2 w-1/4">Current Index</th>
+                  <th className="text-right pb-1.5 pl-2 w-1/4">Net Usage</th>
                 </tr>
               </thead>
               <tbody>
                 <tr className="font-mono tabular-nums font-bold text-sm text-white print:text-slate-900">
-                  <td className="py-2 text-left w-1/4">{formatOdometerReading(breakdown.previousReading)}</td>
-                  <td className="py-2 text-center w-1/4">{formatOdometerReading(breakdown.presentReading)}</td>
-                  <td className="py-2 text-center w-1/4">{formatOdometerReading(reading?.currentReading ?? breakdown.presentReading)}</td>
-                  <td className="py-2 text-right w-1/4 font-black text-sky-400 print:text-blue-700">{breakdown.consumption} m³</td>
+                  <td className="py-2 pr-2 text-left w-1/4">
+                    <span className="text-white print:text-slate-900">{formatOdometerReading(breakdown.previousReading)}</span>
+                  </td>
+                  <td className="py-2 px-2 text-center w-1/4">
+                    <span className="text-white print:text-slate-900">{formatOdometerReading(breakdown.presentReading)}</span>
+                  </td>
+                  <td className="py-2 px-2 text-center w-1/4">
+                    <span className="text-white print:text-slate-900">{formatOdometerReading(breakdown.presentReading)}</span>
+                  </td>
+                  <td className="py-2 pl-2 text-right w-1/4">
+                    <span className="font-black text-sky-400 print:text-blue-700 whitespace-nowrap">
+                      {breakdown.consumption} m³
+                    </span>
+                  </td>
                 </tr>
               </tbody>
             </table>
@@ -648,7 +666,11 @@ export const BillDetails: React.FC<BillDetailsProps> = ({
           <div className="py-3.5 border-b-2 border-dashed border-slate-800 print:border-slate-300 space-y-1.5 text-xs">
             <div className="flex justify-between items-baseline py-1 border-b border-dashed border-slate-800/30 print:border-slate-200 text-slate-300 print:text-slate-700">
               <span className="font-medium text-left">
-                Basic Water Charge ({breakdown.consumption} m³ @ ₱{breakdown.ratePerM3.toFixed(2)}/m³):
+                {breakdown.consumption <= 0
+                  ? 'Basic Water Charge (0 m³ — No Water Consumption):'
+                  : breakdown.consumption <= 10
+                    ? `Basic Water Charge (${breakdown.consumption} m³ · 1–10 m³ Flat Minimum):`
+                    : `Basic Water Charge (${breakdown.consumption} m³ · Min + Excess Tiers):`}
               </span>
               <span className="font-mono font-bold text-white print:text-slate-900 text-right tabular-nums">
                 ₱{breakdown.billAmount.toFixed(2)}
@@ -765,18 +787,22 @@ export const BillDetails: React.FC<BillDetailsProps> = ({
                 <div>
                   <h4 className="text-sm font-black text-white">1. Basic Water Charge</h4>
                   <p className="text-[11px] text-slate-400 mt-0.5 leading-relaxed">
-                    Official {breakdown.consumerType} baseline tariff for {breakdown.consumption} m³ consumed.
+                    {breakdown.consumption <= 0
+                      ? 'Zero consumption recorded (0 m³) — no baseline minimum charge or calculations applied.'
+                      : `Official ${breakdown.consumerType} tariff schedule for ${breakdown.consumption} m³ net usage.`}
                   </p>
                 </div>
               </div>
 
               <div className="bg-slate-900 border border-slate-800 rounded-xl p-3.5 space-y-2 text-xs">
                 <div className="flex justify-between font-medium text-slate-300">
-                  <span>Official Rate ({breakdown.typeAbbrev}):</span>
-                  <span className="font-mono font-bold text-white">₱{breakdown.ratePerM3.toFixed(2)} / m³</span>
+                  <span>{breakdown.consumption <= 0 ? 'Billing Basis:' : `Minimum (1–10 m³ ${breakdown.typeAbbrev}):`}</span>
+                  <span className="font-mono font-bold text-white">
+                    {breakdown.consumption <= 0 ? 'No Charge (0 m³)' : `₱${breakdown.baseFixedCharge.toFixed(2)} flat`}
+                  </span>
                 </div>
                 <div className="flex justify-between text-[11px] text-slate-400">
-                  <span>Usage Consumed:</span>
+                  <span>Net Usage Consumed:</span>
                   <span className="font-mono font-bold text-sky-400">{breakdown.consumption} m³</span>
                 </div>
                 <div className="pt-2 border-t border-slate-800 flex justify-between font-black text-white">
@@ -889,24 +915,38 @@ export const BillDetails: React.FC<BillDetailsProps> = ({
             </div>
 
             <div className="space-y-3 text-xs">
-              {breakdown.tiers.map((tier) => (
-                <div
-                  key={tier.tierNumber}
-                  className="bg-slate-900 p-3.5 rounded-xl border border-slate-800 flex justify-between items-center"
-                >
+              {breakdown.tiers.length === 0 ? (
+                <div className="bg-slate-900 p-3.5 rounded-xl border border-slate-800 flex justify-between items-center">
                   <div>
                     <span className="font-bold text-white block">
-                      {tier.tierNumber}. {tier.name}
+                      0 m³ — No Water Consumption
                     </span>
                     <span className="text-[11px] text-slate-400">
-                      {tier.isFixed
-                        ? `Official ${breakdown.consumerType} flat minimum charge (covers 0–10 m³)`
-                        : `${tier.volumeUsed} m³ billed at ₱${tier.ratePerM3.toFixed(2)}/m³`}
+                      Zero usage carries no baseline minimum charge, no franchise tax, and no calculations.
                     </span>
                   </div>
-                  <span className="font-mono font-bold text-white">₱{tier.subtotal.toFixed(2)}</span>
+                  <span className="font-mono font-bold text-emerald-400">₱0.00</span>
                 </div>
-              ))}
+              ) : (
+                breakdown.tiers.map((tier) => (
+                  <div
+                    key={tier.tierNumber}
+                    className="bg-slate-900 p-3.5 rounded-xl border border-slate-800 flex justify-between items-center"
+                  >
+                    <div>
+                      <span className="font-bold text-white block">
+                        {tier.tierNumber}. {tier.name}
+                      </span>
+                      <span className="text-[11px] text-slate-400">
+                        {tier.isFixed
+                          ? `Official ${breakdown.consumerType} flat minimum charge (covers 1–10 m³)`
+                          : `${tier.volumeUsed} m³ billed at ₱${tier.ratePerM3.toFixed(2)}/m³`}
+                      </span>
+                    </div>
+                    <span className="font-mono font-bold text-white">₱{tier.subtotal.toFixed(2)}</span>
+                  </div>
+                ))
+              )}
 
               <div className="p-3.5 bg-blue-950/60 border border-blue-800/80 rounded-xl flex justify-between items-center font-bold text-blue-200">
                 <span>Total Basic Water Charge (Bill Amt.):</span>
