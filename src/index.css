@@ -1,0 +1,673 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;700;800&family=Outfit:wght@400;500;600;700;800;900&display=swap');
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Outfit", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+/* Core Dynamic Page Theme: Eye-Friendly Dark Base Overrides (No Blinding White, Optimal Contrast) */
+html,
+body,
+.bg-slate-50,
+.bg-gray-50,
+.bg-zinc-50,
+.bg-neutral-50 {
+  background-color: #0B0F19 !important;
+  color: #CBD5E1 !important;
+  background-image: radial-gradient(circle at top right, rgba(59, 130, 246, 0.05), transparent 45%),
+                    radial-gradient(circle at bottom left, rgba(14, 165, 233, 0.03), transparent 35%) !important;
+  background-attachment: fixed !important;
+}
+
+/* Header and Card Container Elements - Clean Deep Navy Slate */
+.bg-white,
+.bg-white\/95,
+.bg-white\/90,
+.bg-white\/85,
+.bg-white\/80,
+.bg-white\/75,
+.bg-white\/70,
+.bg-white\/60,
+.bg-white\/50 {
+  background-color: #131D2E !important;
+}
+
+/* Translucent glass accents and icon backgrounds */
+.bg-white\/20,
+.bg-white\/15,
+.bg-white\/10,
+.bg-white\/5 {
+  background-color: rgba(255, 255, 255, 0.08) !important;
+}
+
+/* Neutralize all light gray/slate backgrounds */
+.bg-slate-100,
+.bg-gray-100,
+.bg-zinc-100,
+.bg-neutral-100 {
+  background-color: #172236 !important;
+}
+
+.bg-slate-150,
+.bg-slate-200,
+.bg-gray-200,
+.bg-zinc-200,
+.bg-neutral-200 {
+  background-color: #1E2D44 !important;
+}
+
+.bg-slate-250,
+.bg-slate-300,
+.bg-gray-300,
+.bg-zinc-300 {
+  background-color: #273852 !important;
+}
+
+/* Dark Sidebars and Deep Panels */
+.bg-slate-800,
+.bg-slate-850 {
+  background-color: #141E30 !important;
+}
+
+.bg-slate-900 {
+  background-color: #0E1626 !important;
+}
+
+.bg-slate-950 {
+  background-color: #080D17 !important;
+}
+
+/* Sidebar Hover / Selected status */
+.bg-slate-850\/40,
+.bg-slate-800\/60,
+.bg-slate-800\/80 {
+  background-color: rgba(20, 30, 48, 0.85) !important;
+}
+
+/* Hover background states - Prevent flashing bright light colors */
+[class*="hover:bg-slate-50"]:hover,
+[class*="hover:bg-gray-50"]:hover {
+  background-color: #141E30 !important;
+}
+
+[class*="hover:bg-slate-100"]:hover,
+[class*="hover:bg-gray-100"]:hover,
+[class*="hover:bg-white"]:hover {
+  background-color: #1E2D44 !important;
+}
+
+[class*="hover:bg-slate-200"]:hover,
+[class*="hover:bg-gray-200"]:hover {
+  background-color: #273852 !important;
+}
+
+[class*="hover:bg-blue-50"]:hover {
+  background-color: rgba(37, 99, 235, 0.22) !important;
+}
+
+/* Borders adjustments - Clean visible dark borders without white glare */
+.border-slate-50,
+.border-slate-100,
+.border-slate-150,
+.border-slate-200,
+.border-slate-205,
+.border-slate-220,
+.border-slate-300,
+.border-gray-100,
+.border-gray-200,
+.border-white,
+[class*="border-white"],
+.divide-slate-100 > *,
+.divide-slate-200 > * {
+  border-color: #223147 !important;
+}
+
+.border-slate-700,
+.border-slate-805,
+.border-slate-800,
+.border-slate-850,
+.divide-slate-700 > *,
+.divide-slate-800 > * {
+  border-color: #1B273A !important;
+}
+
+/* Rings */
+.ring-white,
+[class*="ring-white"] {
+  --tw-ring-color: #223147 !important;
+}
+
+/* Typography elements - Soft High-Contrast Tones (No Blinding Pure White) */
+.text-white {
+  color: #E2E8F0 !important; /* Soft, readable silver-white, avoiding blinding glare */
+}
+
+.text-slate-900,
+.text-slate-950,
+.text-slate-850,
+h1, h2, h3, h4, h5, h6 {
+  color: #E2E8F0 !important;
+}
+
+.text-slate-800 {
+  color: #CBD5E1 !important; /* High legibility without piercing brightness */
+}
+
+.text-slate-700,
+.text-slate-705,
+.text-slate-600 {
+  color: #94A3B8 !important; /* Calm secondary copy */
+}
+
+.text-slate-400,
+.text-slate-500,
+.text-slate-505 {
+  color: #64748B !important;
+}
+
+/* Controlled Accent Colors for Maximum Legibility and Eye Comfort */
+.text-blue-900,
+.text-blue-800,
+.text-blue-700 {
+  color: #93C5FD !important;
+}
+
+.text-blue-600 {
+  color: #60A5FA !important;
+}
+
+.text-emerald-900,
+.text-emerald-800,
+.text-emerald-700 {
+  color: #6EE7B7 !important;
+}
+
+.text-emerald-600 {
+  color: #34D399 !important;
+}
+
+.text-amber-900,
+.text-amber-800,
+.text-amber-700 {
+  color: #FCD34D !important;
+}
+
+.text-amber-600 {
+  color: #FBBF24 !important;
+}
+
+.text-rose-900,
+.text-rose-800,
+.text-rose-700 {
+  color: #FCA5A5 !important;
+}
+
+.text-rose-600 {
+  color: #F87171 !important;
+}
+
+.text-indigo-900,
+.text-indigo-800,
+.text-indigo-700 {
+  color: #C7D2FE !important;
+}
+
+.text-sky-900,
+.text-sky-800,
+.text-sky-700 {
+  color: #7DD3FC !important;
+}
+
+a:hover {
+  color: #60A5FA !important;
+}
+
+/* Badges & Alert boxes - Deep Translucent Backing with Clear High Contrast Text */
+.bg-blue-50,
+.bg-blue-100,
+.bg-sky-50,
+.bg-sky-100,
+.bg-cyan-50,
+.bg-cyan-100 {
+  background-color: rgba(30, 58, 110, 0.45) !important;
+  color: #93C5FD !important;
+}
+
+.bg-emerald-50,
+.bg-emerald-100,
+.bg-green-50,
+.bg-green-100 {
+  background-color: rgba(6, 78, 59, 0.45) !important;
+  color: #6EE7B7 !important;
+}
+
+.bg-rose-50,
+.bg-rose-100,
+.bg-red-50,
+.bg-red-100 {
+  background-color: rgba(136, 19, 55, 0.45) !important;
+  color: #FCA5A5 !important;
+}
+
+.bg-amber-50,
+.bg-amber-100,
+.bg-yellow-50,
+.bg-yellow-100 {
+  background-color: rgba(120, 53, 15, 0.45) !important;
+  color: #FCD34D !important;
+}
+
+.bg-indigo-50,
+.bg-indigo-100,
+.bg-purple-50,
+.bg-purple-100 {
+  background-color: rgba(49, 46, 129, 0.45) !important;
+  color: #C7D2FE !important;
+}
+
+/* Interactive Input Controls & Forms customization */
+input[type="text"],
+input[type="password"],
+input[type="email"],
+input[type="tel"],
+input[type="number"],
+input[type="date"],
+textarea,
+select {
+  background-color: #0E1626 !important;
+  border-color: #263852 !important;
+  color: #CBD5E1 !important;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: #566981 !important;
+}
+
+input[type="text"]:focus,
+input[type="password"]:focus,
+input[type="email"]:focus,
+input[type="tel"]:focus,
+input[type="number"]:focus,
+input[type="date"]:focus,
+textarea:focus,
+select:focus {
+  border-color: #3B82F6 !important;
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.25) !important;
+}
+
+/* Gradients Overrides - Clean Dark Flow */
+.from-blue-50\/50, .from-blue-50 {
+  --tw-gradient-from: rgba(59, 130, 246, 0.08) !important;
+}
+.via-white {
+  --tw-gradient-via: #0E1626 !important;
+}
+.to-slate-50 {
+  --tw-gradient-to: #0B0F19 !important;
+}
+.from-blue-700 {
+  --tw-gradient-from: #1E3A8A !important;
+}
+.to-sky-600 {
+  --tw-gradient-to: #0369A1 !important;
+}
+.from-blue-600 {
+  --tw-gradient-from: #2563EB !important;
+}
+.to-sky-500 {
+  --tw-gradient-to: #0284C7 !important;
+}
+
+/* Custom Micro-Animations & Utilities */
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes slideDown {
+  from { opacity: 0; transform: translateY(-8px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes scaleUp {
+  from { transform: scale(0.95); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+
+@keyframes shimmer {
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes indeterminate {
+  0% {
+    transform: translateX(-100%) scaleX(0.2);
+  }
+  50% {
+    transform: translateX(0%) scaleX(0.7);
+  }
+  100% {
+    transform: translateX(100%) scaleX(0.2);
+  }
+}
+
+.animate-fade-in {
+  animation: fadeIn 0.4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-slide-down {
+  animation: slideDown 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-scale-up {
+  animation: scaleUp 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-spin-slow {
+  animation: spin 6s linear infinite;
+}
+
+.animate-indeterminate {
+  animation: indeterminate 1.5s infinite ease-in-out;
+  transform-origin: 0% 50%;
+}
+
+/* 3D Floating Animation Keyframes */
+@keyframes float3D {
+  0%, 100% {
+    transform: translateY(0px) rotateX(0deg) rotateY(0deg);
+  }
+  25% {
+    transform: translateY(-8px) rotateX(2deg) rotateY(-3deg);
+  }
+  50% {
+    transform: translateY(-16px) rotateX(-2deg) rotateY(2deg);
+  }
+  75% {
+    transform: translateY(-6px) rotateX(1deg) rotateY(-1.5deg);
+  }
+}
+
+@keyframes floatBackgroundCard {
+  0%, 100% {
+    transform: perspective(1000px) rotateX(1.5deg) rotateY(-2deg) translateY(0px) scale(1.08);
+  }
+  50% {
+    transform: perspective(1000px) rotateX(-1.5deg) rotateY(2deg) translateY(-10px) scale(1.10);
+  }
+}
+
+@keyframes floatOrb {
+  0%, 100% {
+    transform: translate(0px, 0px) scale(1);
+  }
+  50% {
+    transform: translate(25px, -20px) scale(1.1);
+  }
+}
+
+.animate-float-3d {
+  animation: float3D 7s ease-in-out infinite;
+}
+
+.animate-float-bg {
+  animation: floatBackgroundCard 10s ease-in-out infinite;
+}
+
+.animate-float-orb {
+  animation: floatOrb 8s ease-in-out infinite;
+}
+
+/* Custom Dark Scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #0B0F19;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #334155;
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #475569;
+}
+
+/* =========================================================================
+   CUSTOM DATA TABLE STYLES: ADMIN & CONSUMER PORTALS
+   Eliminates all white backgrounds, bright flashes, and harsh highlights.
+   Provides unified, eye-friendly dark slate & navy data grid aesthetic.
+   ========================================================================= */
+
+/* All on-screen tables */
+table:not(#official-print-document table) {
+  background-color: #0E1626 !important;
+  color: #CBD5E1 !important;
+  border-color: #1E2D44 !important;
+}
+
+/* Table Headers - Deep, distraction-free slate header */
+thead:not(#official-print-document thead),
+thead:not(#official-print-document thead) tr {
+  background-color: #080D17 !important;
+  color: #94A3B8 !important;
+  border-color: #1E2D44 !important;
+}
+
+th:not(#official-print-document th) {
+  background-color: #080D17 !important;
+  color: #94A3B8 !important;
+  border-color: #1E2D44 !important;
+}
+
+/* Table Bodies */
+tbody:not(#official-print-document tbody) {
+  background-color: #0E1626 !important;
+  color: #CBD5E1 !important;
+}
+
+tbody:not(#official-print-document tbody) tr {
+  background-color: transparent;
+  border-color: #1E2D44 !important;
+  transition: background-color 0.15s ease-in-out;
+}
+
+/* Dark Alternating Striping where desired */
+tbody:not(#official-print-document tbody) tr:nth-child(even) {
+  background-color: rgba(13, 21, 39, 0.4);
+}
+
+/* Eye-friendly hover state: NO white flash, NO blinding bright background */
+tbody:not(#official-print-document tbody) tr:hover,
+tbody:not(#official-print-document tbody) tr:hover > td,
+table:not(#official-print-document table) [class*="hover:bg-slate-50"]:hover,
+table:not(#official-print-document table) [class*="hover:bg-gray-50"]:hover,
+table:not(#official-print-document table) [class*="hover:bg-blue-50"]:hover,
+table:not(#official-print-document table) [class*="hover:bg-white"]:hover {
+  background-color: #152238 !important;
+}
+
+/* Table Cells */
+td:not(#official-print-document td) {
+  border-color: #1E2D44 !important;
+  color: inherit;
+}
+
+/* Neutralize any legacy white/light background inside table cells */
+table:not(#official-print-document table) .bg-white,
+table:not(#official-print-document table) .bg-slate-50,
+table:not(#official-print-document table) .bg-gray-50 {
+  background-color: #0E1626 !important;
+  color: #CBD5E1 !important;
+}
+
+table:not(#official-print-document table) .bg-slate-100,
+table:not(#official-print-document table) .bg-gray-100 {
+  background-color: #152238 !important;
+  color: #CBD5E1 !important;
+}
+
+/* Data Table Container Wrappers */
+.table-container,
+div:has(> table:not(#official-print-document table)),
+div:has(> div > table:not(#official-print-document table)) {
+  background-color: #0E1626;
+  border-color: #1E2D44;
+}
+
+/* Data Table Status Badges: Soft eye-friendly tones (no harsh white or neon glare) */
+table:not(#official-print-document table) .badge-pending,
+table:not(#official-print-document table) [class*="bg-amber-100"],
+table:not(#official-print-document table) [class*="bg-amber-50"] {
+  background-color: rgba(245, 158, 11, 0.15) !important;
+  color: #FCD34D !important;
+  border-color: rgba(245, 158, 11, 0.35) !important;
+}
+
+table:not(#official-print-document table) [class*="bg-emerald-100"],
+table:not(#official-print-document table) [class*="bg-emerald-50"] {
+  background-color: rgba(16, 185, 129, 0.15) !important;
+  color: #6EE7B7 !important;
+  border-color: rgba(16, 185, 129, 0.35) !important;
+}
+
+table:not(#official-print-document table) [class*="bg-rose-100"],
+table:not(#official-print-document table) [class*="bg-rose-50"],
+table:not(#official-print-document table) [class*="bg-red-100"],
+table:not(#official-print-document table) [class*="bg-red-50"] {
+  background-color: rgba(239, 68, 68, 0.15) !important;
+  color: #FCA5A5 !important;
+  border-color: rgba(239, 68, 68, 0.35) !important;
+}
+
+table:not(#official-print-document table) [class*="bg-blue-100"],
+table:not(#official-print-document table) [class*="bg-blue-50"] {
+  background-color: rgba(59, 130, 246, 0.15) !important;
+  color: #93C5FD !important;
+  border-color: rgba(59, 130, 246, 0.35) !important;
+}
+
+table:not(#official-print-document table) [class*="bg-purple-100"],
+table:not(#official-print-document table) [class*="bg-purple-50"] {
+  background-color: rgba(168, 85, 247, 0.15) !important;
+  color: #D8B4FE !important;
+  border-color: rgba(168, 85, 247, 0.35) !important;
+}
+
+/* =========================================================================
+   OFFICIAL PRINT STYLES (Zero Overlap, Crisp B&W / Color Typography)
+   ========================================================================= */
+@media print {
+  @page {
+    size: landscape;
+    margin: 10mm;
+  }
+
+  html, body {
+    background: #FFFFFF !important;
+    color: #000000 !important;
+    font-size: 9pt !important;
+  }
+
+  body * {
+    visibility: hidden !important;
+  }
+
+  #official-print-document,
+  #official-print-document * {
+    visibility: visible !important;
+  }
+
+  #official-print-document {
+    position: absolute !important;
+    left: 0 !important;
+    top: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #FFFFFF !important;
+    color: #0F172A !important;
+    display: block !important;
+    z-index: 999999 !important;
+  }
+
+  #official-print-document .print-header-center {
+    display: flex !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    border-bottom: 2px solid #0F172A !important;
+    padding-bottom: 10px !important;
+    margin-bottom: 12px !important;
+  }
+
+  #official-print-document table {
+    width: 100% !important;
+    border-collapse: collapse !important;
+    margin-bottom: 12px !important;
+    page-break-inside: auto !important;
+    font-size: 8.5pt !important;
+  }
+
+  #official-print-document tr {
+    page-break-inside: avoid !important;
+    page-break-after: auto !important;
+  }
+
+  #official-print-document th,
+  #official-print-document td {
+    border: 1px solid #475569 !important;
+    padding: 4px 6px !important;
+    color: #0F172A !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  #official-print-document th {
+    background-color: #E2E8F0 !important;
+    font-weight: 800 !important;
+    text-transform: uppercase !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  #official-print-document tfoot {
+    background-color: #CBD5E1 !important;
+    font-weight: 800 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  #official-print-document span {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  #official-print-document .print-break-before {
+    page-break-before: always !important;
+    break-before: page !important;
+    margin-top: 0 !important;
+    padding-top: 0 !important;
+    border-top: none !important;
+  }
+
+  #official-print-document .print-avoid-break {
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+  }
+
+  #official-print-document .no-print,
+  .no-print {
+    display: none !important;
+  }
+}
