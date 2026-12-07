@@ -5751,10 +5751,10 @@ function sanitizeMultiBillDuplicateArrearsServer(records: any[]): any[] {
 }
 
 app.get(["/api/billings", "/api/billings/reconcile"], (req, res) => {
-  const accQuery = String(req.query.accountNumber || "").trim().toUpperCase();
+  const accQuery = String(req.query.accountNumber || "").replace(/^#/, "").trim().toUpperCase();
   let list = Array.from(reconciledBillingRecords.values());
   if (accQuery) {
-    list = list.filter(r => String(r.accountNumber || "").trim().toUpperCase() === accQuery);
+    list = list.filter(r => String(r.accountNumber || "").replace(/^#/, "").trim().toUpperCase() === accQuery);
   }
   list = sanitizeMultiBillDuplicateArrearsServer(list);
   list.sort(compareReadingsServerDesc);
@@ -5764,7 +5764,7 @@ app.get(["/api/billings", "/api/billings/reconcile"], (req, res) => {
 app.post("/api/billings/reconcile", (req, res) => {
   const incoming = Array.isArray(req.body?.readings) ? req.body.readings : [];
   const newlyBilled: any[] = [];
-  const newlyPaid: any[] = [];
+  const newlyPaid: Array<{ bill: any; deltaPaid: number }> = [];
   const affectedAccounts = new Set<string>();
   let storeChanged = false;
 
@@ -5937,7 +5937,8 @@ app.post("/api/billings/reconcile", (req, res) => {
         (prev?.paymentStatus !== "partial" && merged.paymentStatus === "partial") ||
         nextPaidAmt > prevPaidAmt + 0.009)
     ) {
-      newlyPaid.push(merged);
+      const deltaPaid = Math.max(0, Math.round((nextPaidAmt - prevPaidAmt) * 100) / 100);
+      newlyPaid.push({ bill: merged, deltaPaid });
     }
   }
 
@@ -6019,39 +6020,71 @@ app.post("/api/billings/reconcile", (req, res) => {
     });
   }
 
-  for (const paidBill of newlyPaid) {
-    const paidAcc = String(paidBill.accountNumber || "").replace(/^#/, "").trim().toUpperCase();
-    const matchedConsumer = syncedConsumers.find(
-      c => String(c.accountNumber || "").replace(/^#/, "").trim().toUpperCase() === paidAcc
+  if (newlyPaid.length > 0) {
+    const paidByAccount = new Map<string, Array<{ bill: any; deltaPaid: number }>>();
+    for (const entry of newlyPaid) {
+      const paidAcc = String(entry.bill?.accountNumber || "").replace(/^#/, "").trim().toUpperCase();
+      if (!paidAcc) continue;
+      if (!paidByAccount.has(paidAcc)) paidByAccount.set(paidAcc, []);
+      paidByAccount.get(paidAcc)!.push(entry);
+    }
+
+    const allStoredForBroadcast = sanitizeMultiBillDuplicateArrearsServer(
+      Array.from(reconciledBillingRecords.values())
     );
-    broadcast("PAYMENT_RECORDED", {
-      accountNumber: paidBill.accountNumber,
-      billingPeriod: paidBill.billingPeriod,
-      orNumber: paidBill.orNumber,
-      amountPaid: paidBill.paidAmount,
-      remainingBalance: paidBill.remainingBalance ?? 0,
-      reading: paidBill,
-      readings: [paidBill],
-      consumer: matchedConsumer || undefined,
-      message: `Payment recorded for ${paidBill.billingPeriod} (OR #${paidBill.orNumber || "ISSUED"}).`
-    });
-    broadcast("payment:recorded", {
-      accountNumber: paidBill.accountNumber,
-      billingPeriod: paidBill.billingPeriod,
-      orNumber: paidBill.orNumber,
-      amountPaid: paidBill.paidAmount,
-      remainingBalance: paidBill.remainingBalance ?? 0,
-      reading: paidBill,
-      readings: [paidBill],
-      message: `Payment recorded for ${paidBill.billingPeriod} (OR #${paidBill.orNumber || "ISSUED"}).`
-    });
+
+    for (const [paidAcc, entries] of paidByAccount.entries()) {
+      const matchedConsumer = syncedConsumers.find(
+        c => String(c.accountNumber || "").replace(/^#/, "").trim().toUpperCase() === paidAcc
+      );
+      const accountIssuedSnapshot = allStoredForBroadcast.filter(
+        b =>
+          b &&
+          b.status !== "cancelled" &&
+          String(b.accountNumber || "").replace(/^#/, "").trim().toUpperCase() === paidAcc &&
+          isIssuedBillServer(b)
+      );
+      const broadcastBills =
+        accountIssuedSnapshot.length > 0 ? accountIssuedSnapshot : entries.map(e => e.bill);
+      const primaryPaidBill =
+        broadcastBills.find(b => String(b.id) === String(entries[entries.length - 1]?.bill?.id)) ||
+        entries[entries.length - 1]?.bill ||
+        broadcastBills[0];
+
+      const totalDeltaPaid = Math.round(entries.reduce((sum, e) => sum + e.deltaPaid, 0) * 100) / 100;
+      const fallbackSumPaid =
+        Math.round(entries.reduce((sum, e) => sum + Number(e.bill?.paidAmount || 0), 0) * 100) / 100;
+      const reportedAmountPaid = totalDeltaPaid > 0 ? totalDeltaPaid : fallbackSumPaid;
+      const reportedRemaining = matchedConsumer
+        ? Number(matchedConsumer.outstandingBalance ?? 0)
+        : computeAccountOutstandingBalanceServer(broadcastBills, "Residential");
+
+      const consolidatedPayload = {
+        accountNumber: matchedConsumer?.accountNumber || primaryPaidBill?.accountNumber,
+        consumerEmail: matchedConsumer?.email,
+        userId: matchedConsumer?.linkedUserId,
+        billingPeriod: primaryPaidBill?.billingPeriod,
+        orNumber: primaryPaidBill?.orNumber,
+        paymentDate: primaryPaidBill?.paymentDate,
+        amountPaid: reportedAmountPaid,
+        remainingBalance: reportedRemaining,
+        reading: primaryPaidBill,
+        readings: broadcastBills,
+        consumer: matchedConsumer || undefined,
+        message: `Payment recorded for ${primaryPaidBill?.billingPeriod || "water bill"} (OR #${primaryPaidBill?.orNumber || "ISSUED"}).`
+      };
+
+      broadcast("PAYMENT_RECORDED", consolidatedPayload);
+      broadcast("payment:recorded", consolidatedPayload);
+    }
   }
 
-  const accQuery = String(req.body?.accountNumber || "").trim().toUpperCase();
+  const accQuery = String(req.body?.accountNumber || "").replace(/^#/, "").trim().toUpperCase();
   let list = Array.from(reconciledBillingRecords.values());
   if (accQuery) {
-    list = list.filter(r => String(r.accountNumber || "").trim().toUpperCase() === accQuery);
+    list = list.filter(r => String(r.accountNumber || "").replace(/^#/, "").trim().toUpperCase() === accQuery);
   }
+  list = sanitizeMultiBillDuplicateArrearsServer(list);
   list.sort(compareReadingsServerDesc);
   res.json({ success: true, count: list.length, readings: list });
 });

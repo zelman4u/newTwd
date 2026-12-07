@@ -684,6 +684,75 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
   const [paymentNotes, setPaymentNotes] = useState('');
   const [generatedReceipt, setGeneratedReceipt] = useState<any | null>(null);
 
+  // Keep Cashier Desk selection, bill checkboxes & due amount live-synced whenever Consumer Portal or another tab settles a bill
+  useEffect(() => {
+    if (!selectedPaymentAccount) return;
+    const selAccNorm = String(selectedPaymentAccount.accountNumber || '').replace(/^#/, '').trim().toUpperCase();
+    if (!selAccNorm) return;
+
+    const latestConsumer = consumers.find(
+      c => String(c.accountNumber || '').replace(/^#/, '').trim().toUpperCase() === selAccNorm
+    );
+    const activeConsumer = latestConsumer || selectedPaymentAccount;
+
+    if (
+      latestConsumer &&
+      (latestConsumer.status !== selectedPaymentAccount.status ||
+        Math.abs((latestConsumer.outstandingBalance || 0) - (selectedPaymentAccount.outstandingBalance || 0)) > 0.009 ||
+        Boolean(latestConsumer.isDisconnected) !== Boolean(selectedPaymentAccount.isDisconnected) ||
+        latestConsumer.unpaidCyclesCount !== selectedPaymentAccount.unpaidCyclesCount ||
+        latestConsumer.disconnectionNoticeDate !== selectedPaymentAccount.disconnectionNoticeDate)
+    ) {
+      setSelectedPaymentAccount(latestConsumer);
+    }
+
+    const incMap = computeAccountBillIncrementalMap(readings, activeConsumer.accountNumber, activeConsumer.consumerType);
+    const unpaidNow = readings.filter(r => {
+      const rAccNorm = String(r.accountNumber || '').replace(/^#/, '').trim().toUpperCase();
+      if (rAccNorm !== selAccNorm || r.status === 'cancelled' || !isOfficialBillIssued(r)) return false;
+      const st = getCanonicalBillSettlement(r, r.classification || activeConsumer.consumerType);
+      const inc = incMap.get(r.id);
+      return !st.isPaid && (inc ? inc.incrementalRemaining > 0.01 : true);
+    });
+    const unpaidIdSet = new Set(unpaidNow.map(r => r.id));
+    const delinqNow = evaluateCanonicalAccountDelinquency(readings, activeConsumer, activeConsumer.consumerType);
+    const lockedNow = isAccountDisconnectionPartialLocked(activeConsumer, delinqNow);
+
+    setSelectedBillIds(prevIds => {
+      if (lockedNow) {
+        const allLockedIds = unpaidNow.map(r => r.id);
+        const same = prevIds.length === allLockedIds.length && prevIds.every(id => unpaidIdSet.has(id));
+        return same ? prevIds : allLockedIds;
+      }
+      const pruned = prevIds.filter(id => unpaidIdSet.has(id));
+      if (pruned.length === prevIds.length) return prevIds;
+      return pruned;
+    });
+
+    if (unpaidNow.length === 0) {
+      setPaymentAmountPaid(0);
+    } else if (paymentType === 'full' || lockedNow) {
+      const activeIds = lockedNow
+        ? unpaidNow.map(r => r.id)
+        : selectedBillIds.filter(id => unpaidIdSet.has(id));
+      const targetDue =
+        lockedNow
+          ? delinqNow.outstandingBalance
+          : Math.round(
+              unpaidNow
+                .filter(r => activeIds.includes(r.id))
+                .reduce(
+                  (sum, r) =>
+                    sum +
+                    (incMap.get(r.id)?.incrementalRemaining ??
+                      getCanonicalBillSettlement(r, r.classification || activeConsumer.consumerType).remainingBalance),
+                  0
+                ) * 100
+            ) / 100;
+      setPaymentAmountPaid(prevAmt => (Math.abs(prevAmt - targetDue) > 0.009 ? targetDue : prevAmt));
+    }
+  }, [readings, consumers, selectedPaymentAccount?.accountNumber, paymentType]);
+
   // 10. Staff Module State
   // Consumer Modal State (View, Edit, Issue IDs)
   const [selectedConsumerModal, setSelectedConsumerModal] = useState<Consumer | null>(null);
@@ -2139,8 +2208,46 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
           const mergedReads = mockDb.mergeExternalReadings([data.payload.reading]);
           applyIfChanged(setReadings, mergedReads);
         }
+        if (data.payload?.consumer) {
+          const incConsumer = data.payload.consumer as Consumer;
+          const incAccNorm = String(incConsumer.accountNumber || '').replace(/^#/, '').trim().toUpperCase();
+          const currentLocalConsumers = mockDb.getConsumers();
+          const matchIdx = currentLocalConsumers.findIndex(
+            c =>
+              (incAccNorm && String(c.accountNumber || '').replace(/^#/, '').trim().toUpperCase() === incAccNorm) ||
+              (incConsumer.id && c.id === incConsumer.id)
+          );
+          if (matchIdx >= 0) {
+            const nextConsumers = [...currentLocalConsumers];
+            nextConsumers[matchIdx] = { ...nextConsumers[matchIdx], ...incConsumer };
+            mockDb.saveConsumers(nextConsumers);
+            applyIfChanged(setConsumers, nextConsumers);
+          }
+        }
         if (data.payload?.notification) {
           mockDb.mergeExternalNotifications([data.payload.notification]);
+        }
+        if (
+          data.type !== 'CONSUMER_NOTIFICATION_CREATED' &&
+          (data.payload?.source === 'consumer_portal' || data.payload?.notification?.type === 'receipt_upload')
+        ) {
+          const payAcc = String(data.payload?.accountNumber || data.payload?.consumer?.accountNumber || '').replace(/^#/, '').trim();
+          const payOr = String(data.payload?.orNumber || data.payload?.reading?.orNumber || 'VERIFIED').trim();
+          const payAmt = Number(data.payload?.amountPaid ?? data.payload?.reading?.paidAmount ?? 0);
+          const payToastKey = `admin-consumer-pay:${payAcc}:${payOr}:${payAmt.toFixed(2)}`;
+          emitAdminToastOnce(
+            payToastKey,
+            () => {
+              toast.success(
+                'Consumer Payment Cleared',
+                `Account #${payAcc || 'Consumer'} settled ₱${payAmt.toFixed(2)} (OR #${payOr}). Payment modules updated live.`,
+                5000,
+                { sessionDedupeKey: payToastKey }
+              );
+            },
+            15000,
+            true
+          );
         }
         loadAllDataFromStore(false);
       } else if (
@@ -2178,6 +2285,22 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
         data.type === 'METER_STATUS_UPDATED' ||
         data.type === 'READING_REJECTED_REINSPECT'
       ) {
+        if (data.type === 'CONSUMER_UPDATED' && data.payload?.consumer) {
+          const incConsumer = data.payload.consumer as Consumer;
+          const incAccNorm = String(incConsumer.accountNumber || '').replace(/^#/, '').trim().toUpperCase();
+          const currentLocalConsumers = mockDb.getConsumers();
+          const matchIdx = currentLocalConsumers.findIndex(
+            c =>
+              (incAccNorm && String(c.accountNumber || '').replace(/^#/, '').trim().toUpperCase() === incAccNorm) ||
+              (incConsumer.id && c.id === incConsumer.id)
+          );
+          if (matchIdx >= 0) {
+            const nextConsumers = [...currentLocalConsumers];
+            nextConsumers[matchIdx] = { ...nextConsumers[matchIdx], ...incConsumer };
+            mockDb.saveConsumers(nextConsumers);
+            applyIfChanged(setConsumers, nextConsumers);
+          }
+        }
         loadAllDataFromStore(false);
       } else if (data.type === 'service:grace_period_scan_complete') {
         loadAllDataFromStore(false);
@@ -10825,7 +10948,10 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                                             type="button"
                                             onClick={(e) => {
                                               e.stopPropagation();
-                                              const matchedConsumer = consumers.find(c => c.accountNumber === bill.accountNumber);
+                                              const billAccNorm = String(bill.accountNumber || '').replace(/^#/, '').trim().toUpperCase();
+                                              const matchedConsumer = consumers.find(
+                                                c => String(c.accountNumber || '').replace(/^#/, '').trim().toUpperCase() === billAccNorm
+                                              );
                                               if (matchedConsumer) {
                                                 const mDelinq = evaluateCanonicalAccountDelinquency(readings, matchedConsumer, matchedConsumer.consumerType);
                                                 const mLocked = isAccountDisconnectionPartialLocked(matchedConsumer, mDelinq);
@@ -10850,7 +10976,10 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                                             type="button"
                                             onClick={(e) => {
                                               e.stopPropagation();
-                                              const matchedConsumer = consumers.find(c => c.accountNumber === bill.accountNumber);
+                                              const billAccNorm = String(bill.accountNumber || '').replace(/^#/, '').trim().toUpperCase();
+                                              const matchedConsumer = consumers.find(
+                                                c => String(c.accountNumber || '').replace(/^#/, '').trim().toUpperCase() === billAccNorm
+                                              );
                                               const syncedBill: MeterReading = {
                                                 ...bill,
                                                 status: 'verified',
@@ -10986,10 +11115,15 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                         return bUnpaid - aUnpaid || compareConsumersCanonical(a, b); // Prioritize unpaid consumers first with deterministic tie-breaker
                       })
                       .map((c, cIdx) => {
-                        const isSelected = selectedPaymentAccount?.accountNumber === c.accountNumber;
+                        const cAccNorm = String(c.accountNumber || '').replace(/^#/, '').trim().toUpperCase();
+                        const selAccNorm = String(selectedPaymentAccount?.accountNumber || '').replace(/^#/, '').trim().toUpperCase();
+                        const isSelected = Boolean(selAccNorm && selAccNorm === cAccNorm);
                         const cIncMap = computeAccountBillIncrementalMap(readings, c.accountNumber, c.consumerType);
                         const consumerReadings = readings.filter(
-                          r => r.accountNumber === c.accountNumber && r.status !== 'cancelled' && isOfficialBillIssued(r)
+                          r =>
+                            String(r.accountNumber || '').replace(/^#/, '').trim().toUpperCase() === cAccNorm &&
+                            r.status !== 'cancelled' &&
+                            isOfficialBillIssued(r)
                         );
                         const unpaidReadings = consumerReadings.filter(r => {
                           const st = getCanonicalBillSettlement(r, r.classification || c.consumerType);
@@ -10998,7 +11132,10 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                         });
                         const unpaidCount = unpaidReadings.length;
                         const unbilledVerifiedCount = readings.filter(
-                          r => r.accountNumber === c.accountNumber && r.status === 'verified' && !isOfficialBillIssued(r)
+                          r =>
+                            String(r.accountNumber || '').replace(/^#/, '').trim().toUpperCase() === cAccNorm &&
+                            r.status === 'verified' &&
+                            !isOfficialBillIssued(r)
                         ).length;
 
                         // Total due calculation aligned with Consumer Portal official tariff breakdown
@@ -11126,9 +11263,10 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
 
                       {/* Quick Issue Billing Helper if Consumer has Verified Unbilled Readings */}
                       {(() => {
+                        const selAccNormPanel = String(selectedPaymentAccount.accountNumber || '').replace(/^#/, '').trim().toUpperCase();
                         const unbilledForSelected = readings.filter(
                           r =>
-                            r.accountNumber === selectedPaymentAccount.accountNumber &&
+                            String(r.accountNumber || '').replace(/^#/, '').trim().toUpperCase() === selAccNormPanel &&
                             r.status === 'verified' &&
                             !isOfficialBillIssued(r)
                         );
@@ -11155,7 +11293,10 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                                     selectedPaymentAccount.consumerType
                                   );
                                   const nowUnpaid = latestReads.filter(r => {
-                                    if (r.accountNumber !== selectedPaymentAccount.accountNumber || !isOfficialBillIssued(r)) return false;
+                                    if (
+                                      String(r.accountNumber || '').replace(/^#/, '').trim().toUpperCase() !== selAccNormPanel ||
+                                      !isOfficialBillIssued(r)
+                                    ) return false;
                                     const st = getCanonicalBillSettlement(r, r.classification || selectedPaymentAccount.consumerType);
                                     const inc = latestIncMap.get(r.id);
                                     return st.hasOutstandingBalance && (inc ? inc.incrementalRemaining > 0.01 : true);
@@ -11189,7 +11330,8 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
 
                         {readings.filter(r => {
                           if (
-                            r.accountNumber !== selectedPaymentAccount.accountNumber ||
+                            String(r.accountNumber || '').replace(/^#/, '').trim().toUpperCase() !==
+                              String(selectedPaymentAccount.accountNumber || '').replace(/^#/, '').trim().toUpperCase() ||
                             r.status === 'cancelled' ||
                             !isOfficialBillIssued(r)
                           ) return false;
@@ -11206,7 +11348,8 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                             {readings
                               .filter(r => {
                                 if (
-                                  r.accountNumber !== selectedPaymentAccount.accountNumber ||
+                                  String(r.accountNumber || '').replace(/^#/, '').trim().toUpperCase() !==
+                                    String(selectedPaymentAccount.accountNumber || '').replace(/^#/, '').trim().toUpperCase() ||
                                   r.status === 'cancelled' ||
                                   !isOfficialBillIssued(r)
                                 ) return false;
@@ -11447,6 +11590,10 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                             const st = getCanonicalBillSettlement(r, r.classification || selectedPaymentAccount.consumerType);
                             const inc = selectedIncMap.get(r.id);
                             const ownGross = inc ? inc.ownCycleGross : st.grossTotal;
+                            const cycleExtraArrears = Math.max(
+                              0,
+                              Math.round((ownGross - (st.basicCharge + st.franchiseTax)) * 100) / 100
+                            );
                             const penaltyAmount = r.penaltyAmount || 0;
                             const alreadyCredited = inc ? inc.paidCredited : st.paidAmount;
                             const netDue = inc ? inc.incrementalRemaining : st.remainingBalance;
@@ -11472,8 +11619,8 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                               newStatus,
                               basicCharge: st.basicCharge,
                               franchiseTax: st.franchiseTax,
-                              arrears: st.arrears,
-                              grossTotal: st.grossTotal,
+                              arrears: cycleExtraArrears,
+                              grossTotal: ownGross,
                               penaltyAmount
                             };
                           });
@@ -11494,7 +11641,8 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                           }
                           const cashChange = Math.max(0, Math.round((paymentAmountPaid - totalApplied) * 100) / 100);
                           const generatedOrNumber = `OR-2026-${Math.floor(100000 + Math.random() * 900000)}`;
-                          const paymentDateStr = new Date().toISOString().split('T')[0];
+                          const nowPayStatusIso = new Date().toISOString();
+                          const paymentDateStr = nowPayStatusIso.split('T')[0];
 
                           // Atomic Database Update followed by canonical multi-bill arrears sanitization
                           const rawUpdatedReadings = readings.map(r => {
@@ -11504,7 +11652,7 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                                 ...r,
                                 status: 'verified',
                                 isBillingIssued: true,
-                                billingIssuedAt: r.billingIssuedAt || new Date().toISOString(),
+                                billingIssuedAt: r.billingIssuedAt || nowPayStatusIso,
                                 billingIssuedBy: r.billingIssuedBy || currentUser.name,
                                 invoiceNumber: r.invoiceNumber || `INV-${new Date().getFullYear()}-${Math.floor(100000 + Math.random() * 900000)}`,
                                 dueDate: r.dueDate || computeDefaultDueDate(r.readingDate),
@@ -11518,6 +11666,9 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                                 paidAmount: alloc.newPaid,
                                 remainingBalance: alloc.newRem,
                                 penaltyAmount: alloc.newStatus === 'paid' ? 0 : alloc.penaltyAmount,
+                                isDisconnectionNoticeIssued: alloc.newStatus === 'paid' ? false : r.isDisconnectionNoticeIssued,
+                                receiptStatus: 'verified',
+                                receiptUploadDate: r.receiptUploadDate || nowPayStatusIso,
                                 paymentDate: paymentDateStr,
                                 paymentMethod: 'Cash',
                                 orNumber: generatedOrNumber,
@@ -11539,15 +11690,16 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                                 r.status !== 'cancelled' &&
                                 isOfficialBillIssued(r))
                           );
+                          const syncSafePaidPayload = stripOversizedImagesForSync(paidReadingsPayload);
 
-                          // Commit atomic updates locally + Firestore + /api/billings/reconcile
-                          mockDb.saveReadings(updatedReadings);
+                          // Commit atomic updates locally + Firestore, then single clean /api/billings/reconcile POST
+                          mockDb.saveReadings(updatedReadings, { skipBackendSync: true });
                           setReadings(updatedReadings);
 
-                          if (paidReadingsPayload.length > 0) {
+                          if (syncSafePaidPayload.length > 0) {
                             apiClient
                               .reconcileBillings(
-                                { readings: paidReadingsPayload, accountNumber: selectedPaymentAccount.accountNumber },
+                                { readings: syncSafePaidPayload, accountNumber: selectedPaymentAccount.accountNumber },
                                 { skipLogging: true }
                               )
                               .catch(() => {});
@@ -11556,7 +11708,7 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                           // Recalculate Consumer Outstanding Arrears across officially issued unpaid/partial bills
                           const updatedUnpaid = updatedReadings.filter(
                             r =>
-                              r.accountNumber === selectedPaymentAccount.accountNumber &&
+                              String(r.accountNumber || '').replace(/^#/, '').trim().toUpperCase() === cleanSelAcctUpper &&
                               r.status !== 'cancelled' &&
                               isOfficialBillIssued(r) &&
                               !getCanonicalBillSettlement(r, r.classification || selectedPaymentAccount.consumerType).isPaid
@@ -11571,12 +11723,16 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                             { ...selectedPaymentAccount, outstandingBalance: newConsumerArrears },
                             updatedReadings
                           );
-                          const isNoticeStatus =
-                            normalizeConsumerStatus(selectedPaymentAccount.status, Boolean(selectedPaymentAccount.isDisconnected)) === 'Disconnection Notice';
-                          const shouldRestoreStatus = Boolean(
-                            isNoticeStatus && (newConsumerArrears <= 0.5 || !evalAfterPay.isExceeded)
+                          const normCashierConsumerStatus = normalizeConsumerStatus(
+                            selectedPaymentAccount.status,
+                            Boolean(selectedPaymentAccount.isDisconnected)
                           );
-                          const nowPayStatusIso = new Date().toISOString();
+                          const isNoticeOrBlockedStatus =
+                            normCashierConsumerStatus === 'Disconnection Notice' ||
+                            normCashierConsumerStatus === 'blocked';
+                          const shouldRestoreStatus = Boolean(
+                            isNoticeOrBlockedStatus && (newConsumerArrears <= 0.5 || !evalAfterPay.isExceeded)
+                          );
 
                           const updatedTargetConsumer: Consumer = {
                             ...selectedPaymentAccount,
@@ -11584,6 +11740,7 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                             ...(shouldRestoreStatus
                               ? {
                                   status: 'active' as const,
+                                  isDisconnected: false,
                                   statusUpdatedAt: nowPayStatusIso,
                                   disconnectionNoticeDate: undefined,
                                   disconnectionCutoffDate: undefined,
@@ -11595,7 +11752,7 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                           };
 
                           const updatedConsumersList = consumers.map(c =>
-                            c.accountNumber === selectedPaymentAccount.accountNumber
+                            String(c.accountNumber || '').replace(/^#/, '').trim().toUpperCase() === cleanSelAcctUpper
                               ? updatedTargetConsumer
                               : c
                           );
@@ -11604,10 +11761,7 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                           setSelectedPaymentAccount(updatedTargetConsumer);
                           setSelectedBillIds(updatedUnpaid.map(r => r.id));
                           setPaymentAmountPaid(newConsumerArrears);
-                          apiClient.reconcileConsumers([updatedTargetConsumer]).catch(() => {});
-                          if (shouldRestoreStatus) {
-                            pushIssuedConsumerToFirestore(updatedTargetConsumer, undefined, undefined, false).catch(() => {});
-                          }
+                          pushIssuedConsumerToFirestore(updatedTargetConsumer, undefined, undefined, false).catch(() => {});
 
                           // Immutable Audit Log
                           mockDb.addAuditLog(
@@ -11644,6 +11798,7 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                           }).catch(() => {});
 
                           sendRealtimeMessage('PAYMENT_RECORDED', {
+                            source: 'admin_cashier',
                             accountNumber: selectedPaymentAccount.accountNumber,
                             consumerEmail: selectedPaymentAccount.email,
                             userId: selectedPaymentAccount.linkedUserId,
@@ -11651,8 +11806,8 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                             amountPaid: totalApplied,
                             remainingBalance: newConsumerArrears,
                             paymentDate: paymentDateStr,
-                            readings: paidReadingsPayload,
-                            reading: paidReadingsPayload[0],
+                            readings: syncSafePaidPayload,
+                            reading: syncSafePaidPayload[0],
                             consumer: updatedTargetConsumer,
                             notification: paymentNotif,
                             message: `Official Receipt #${generatedOrNumber} issued — ₱${totalApplied.toFixed(2)} settled.`,

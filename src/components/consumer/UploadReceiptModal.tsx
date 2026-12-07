@@ -445,23 +445,30 @@ export const UploadReceiptModal: React.FC<UploadReceiptModalProps> = ({
         }
       );
 
-      // Attach receipt image & scan notes to activeReading and ensure clean official verification metadata
+      // Attach receipt image & scan notes to activeReading and ensure clean official verification metadata across all allocated bills
+      const allocatedIdSet = new Set<string>(allocResult.allocations.map(a => String(a.readingId)));
       const updatedReadings = allocResult.updatedReadings.map(r => {
-        if (r.id === activeReading.id) {
+        const isTargetActive = String(r.id) === String(activeReading.id);
+        const isAllocated = allocatedIdSet.has(String(r.id));
+        if (isTargetActive || isAllocated) {
           const settlement = getCanonicalBillSettlement(r, consumerRecord.consumerType);
           return {
             ...r,
-            paymentReceiptUrl: receiptPhotoUrl,
+            ...(isTargetActive
+              ? {
+                  paymentReceiptUrl: receiptPhotoUrl,
+                  receiptNotes: receiptNotes || `Validated via Smart Photo Scanner at ${cashierCounter}`,
+                }
+              : {}),
             receiptUploadDate: nowIso,
             receiptStatus: 'verified' as const,
-            receiptNotes: receiptNotes || `Validated via Smart Photo Scanner at ${cashierCounter}`,
             isDisconnectionNoticeIssued: settlement.isCleared ? false : r.isDisconnectionNoticeIssued,
             penaltyAmount: settlement.isCleared ? 0 : r.penaltyAmount,
           };
         }
         return r;
       });
-      mockDb.saveReadings(updatedReadings);
+      mockDb.saveReadings(updatedReadings, { skipBackendSync: true });
 
       const updatedItem = updatedReadings.find(r => r.id === activeReading.id) || activeReading;
       const activeSettlement = getCanonicalBillSettlement(updatedItem, consumerRecord.consumerType);
@@ -579,31 +586,34 @@ export const UploadReceiptModal: React.FC<UploadReceiptModalProps> = ({
         )
         .catch(() => {});
 
-      if (updatedConsumerObj) {
-        pushIssuedConsumerToFirestore(updatedConsumerObj, undefined, undefined, false).catch(() => {});
-        safeBackendFetch('/api/consumers/reconcile', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'x-portal': 'consumer' },
-          body: JSON.stringify({
-            consumers: [updatedConsumerObj],
-            notifications: [createdNotif],
-          }),
-        }).catch(() => {});
-      }
+      const effectiveConsumerPayload = updatedConsumerObj || {
+        ...consumerRecord,
+        outstandingBalance: newTotalArrears,
+      };
+      pushIssuedConsumerToFirestore(effectiveConsumerPayload, undefined, undefined, false).catch(() => {});
+      safeBackendFetch('/api/consumers/reconcile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-portal': 'consumer' },
+        body: JSON.stringify({
+          consumers: [effectiveConsumerPayload],
+          notifications: [createdNotif],
+        }),
+      }).catch(() => {});
 
       sendRealtimeMessage('PAYMENT_RECORDED', {
+        source: 'consumer_portal',
         accountNumber: consumerRecord.accountNumber,
         consumerEmail: consumerRecord.email,
         userId: consumerRecord.linkedUserId,
         orNumber: cleanOr,
         amountPaid: numericPayment,
-        remainingBalance: newRemainingBalance,
+        remainingBalance: newTotalArrears,
         outstandingBalance: newTotalArrears,
         isPartial: !isFullSettlement,
         paymentDate,
         readings: syncSafeModifiedReadings.length > 0 ? syncSafeModifiedReadings : [syncSafeItem],
         reading: syncSafeItem,
-        consumer: updatedConsumerObj || { ...consumerRecord, outstandingBalance: newTotalArrears },
+        consumer: effectiveConsumerPayload,
         notification: createdNotif,
       });
 
@@ -613,6 +623,10 @@ export const UploadReceiptModal: React.FC<UploadReceiptModalProps> = ({
         consumerEmail: consumerRecord.email,
         userId: consumerRecord.linkedUserId,
       });
+
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('twd_database_updated'));
+      }
 
       setIsSubmitting(false);
       if (typeof onSuccess === 'function') {

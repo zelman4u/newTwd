@@ -1969,7 +1969,9 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
         // Keep consumerRecord.outstandingBalance strictly synchronized with canonical remaining balances across issued bills
         if (issuedBills.length > 0 && hasValidAccId) {
           const canonicalAccountBal = canonicalDelinquency.outstandingBalance;
+          const allIssuedClearedNow = unpaidList.length === 0 && canonicalAccountBal <= 0.01;
           const allowOverwriteBal =
+            allIssuedClearedNow ||
             hasCompletedAllBillSyncsPre ||
             !missingExpectedPre ||
             canonicalAccountBal >= (record.outstandingBalance || 0);
@@ -2910,17 +2912,24 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
           doesPayloadBelongToCurrentUser(payload) ||
           incomingPaid.some((b: any) => doesPayloadBelongToCurrentUser(b));
         if (payload?.consumer && belongsToMe) {
+          const incAccNorm = String(payload.consumer.accountNumber || '').replace(/^#/, '').trim().toUpperCase();
           const allLocalConsumers = mockDb.getConsumers();
           const cIdx = allLocalConsumers.findIndex(
             c =>
-              (payload.consumer.accountNumber &&
-                (c.accountNumber || '').trim().toUpperCase() ===
-                  String(payload.consumer.accountNumber).trim().toUpperCase()) ||
+              (incAccNorm &&
+                String(c.accountNumber || '').replace(/^#/, '').trim().toUpperCase() === incAccNorm) ||
               (payload.consumer.id && c.id === payload.consumer.id)
           );
           if (cIdx >= 0) {
-            allLocalConsumers[cIdx] = { ...allLocalConsumers[cIdx], ...payload.consumer };
+            const mergedConsumer: Consumer = { ...allLocalConsumers[cIdx], ...payload.consumer };
+            allLocalConsumers[cIdx] = mergedConsumer;
             mockDb.saveConsumers(allLocalConsumers);
+            consumerRecordRef.current = mergedConsumer;
+            setConsumerRecord(mergedConsumer);
+          } else if (consumerRecordRef.current) {
+            const mergedConsumer: Consumer = { ...consumerRecordRef.current, ...payload.consumer };
+            consumerRecordRef.current = mergedConsumer;
+            setConsumerRecord(mergedConsumer);
           }
         }
         if (payload?.notification && belongsToMe) {
@@ -2930,6 +2939,9 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
           setNotifications(refreshedNotifs);
         }
         if (belongsToMe) {
+          // Bypass 12s billings throttle so multi-bill settlements reflect immediately
+          lastBillingsSyncRef.current = 0;
+
           const primaryBill = incomingPaid[0] as MeterReading | undefined;
           if (primaryBill) {
             announcedIssuedBillIdsRef.current.add(primaryBill.id);
@@ -2937,7 +2949,26 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
               setSpotlightReading(primaryBill);
             }
             setReceiptDetailModal(prev => (prev && prev.id === primaryBill.id ? primaryBill : prev));
+            setBillDetailsReading(prev => (prev && prev.id === primaryBill.id ? primaryBill : prev));
           }
+
+          // If Admin Cashier just cleared the bill currently open in UploadReceiptModal, close the modal to prevent duplicate submission
+          const clearedIds = new Set(
+            incomingPaid
+              .filter((b: any) => getCanonicalBillSettlement(b, consumerRecordRef.current?.consumerType).isPaid)
+              .map((b: any) => String(b.id))
+          );
+          const accountNowFullyCleared = Number(payload?.remainingBalance ?? payload?.consumer?.outstandingBalance ?? 1) <= 0.01;
+          if (accountNowFullyCleared || clearedIds.size > 0) {
+            setUploadReceiptReading(prevTarget => {
+              if (accountNowFullyCleared || (prevTarget && clearedIds.has(String(prevTarget.id)))) {
+                setIsUploadReceiptOpen(false);
+                return null;
+              }
+              return prevTarget;
+            });
+          }
+
           const st = primaryBill
             ? getCanonicalBillSettlement(primaryBill, consumerRecordRef.current?.consumerType)
             : null;
