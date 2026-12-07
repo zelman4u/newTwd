@@ -756,9 +756,9 @@ export default function UnifiedLogin({ onLoginSuccess, onBackToHome, onNavigateT
                 <span>Handheld Reader Terminal</span>
                 <ExternalLink className="h-2.5 w-2.5 opacity-80 shrink-0" />
               </a>
-              {typeof window !== 'undefined' && window.location.hostname.toLowerCase() !== 'twd-8135.onrender.com' && (
+              {typeof window !== 'undefined' && window.location.hostname.toLowerCase() !== 'twd-6ew3.onrender.com' && (
                 <a
-                  href="https://twd-8135.onrender.com/"
+                  href="https://twd-6ew3.onrender.com/"
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-400 hover:text-blue-300 transition"

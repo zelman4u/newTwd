@@ -999,9 +999,9 @@ export default function LandingPage({ announcements, onNavigate }: LandingPagePr
             <div className="md:col-span-4 space-y-4">
               <h4 className="text-xs font-bold text-slate-200 uppercase tracking-wider">Connected Systems</h4>
               <div className="space-y-2.5">
-                {typeof window !== 'undefined' && window.location.hostname.toLowerCase() !== 'twd-8135.onrender.com' && (
+                {typeof window !== 'undefined' && window.location.hostname.toLowerCase() !== 'twd-6ew3.onrender.com' && (
                   <a
-                    href="https://twd-8135.onrender.com/"
+                    href="https://twd-6ew3.onrender.com/"
                     target="_blank"
                     rel="noopener noreferrer"
                     className="flex items-center justify-between p-3 rounded-xl bg-slate-900 hover:bg-slate-850 border border-slate-800 text-xs font-bold text-blue-300 transition group"

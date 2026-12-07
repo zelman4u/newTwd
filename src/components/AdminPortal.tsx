@@ -209,7 +209,7 @@ import {
   sanitizeOdometerInput,
 } from '../utils/odometer';
 
-const CANONICAL_SYSTEM_SITE_HOST = 'twd-8135.onrender.com';
+const CANONICAL_SYSTEM_SITE_HOST = 'twd-6ew3.onrender.com';
 const CANONICAL_MOBILE_TERMINAL_HOST = 'meterreader-tyy5.onrender.com';
 
 const rawViteSystemSiteUrl = (

@@ -8752,9 +8752,9 @@ app.delete("/api/meters/:meterNumber", (req, res) => {
 
 // ============================================================================
 // 11. BIDIRECTIONAL LIVE BRIDGE TO SYSTEM SITE & MOBILE FIELD TERMINAL
-// Connects Central Node <-> https://twd-8135.onrender.com <-> https://meterreader-tyy5.onrender.com
+// Connects Central Node <-> https://twd-6ew3.onrender.com <-> https://meterreader-tyy5.onrender.com
 // ============================================================================
-const CANONICAL_SYSTEM_SITE_HOST = "twd-8135.onrender.com";
+const CANONICAL_SYSTEM_SITE_HOST = "twd-6ew3.onrender.com";
 const CANONICAL_SYSTEM_SITE_URL = `https://${CANONICAL_SYSTEM_SITE_HOST}`;
 const CANONICAL_MOBILE_TERMINAL_HOST = "meterreader-tyy5.onrender.com";
 const CANONICAL_MOBILE_TERMINAL_URL = `https://${CANONICAL_MOBILE_TERMINAL_HOST}`;
@@ -9618,7 +9618,7 @@ async function syncWithSystemSitePeer(forceAll = false): Promise<void> {
   let storeChanged = false;
   let billingsChanged = false;
 
-  // 1. Pull official billings from https://twd-8135.onrender.com/api/billings so consumer odometer baselines stay current
+  // 1. Pull official billings from https://twd-6ew3.onrender.com/api/billings so consumer odometer baselines stay current
   try {
     const bResp = await fetchSystemSite("/api/billings", { method: "GET" });
     const bCt = String(bResp.headers.get("content-type") || "").toLowerCase();
@@ -9669,7 +9669,7 @@ async function syncWithSystemSitePeer(forceAll = false): Promise<void> {
     saveBillingsSyncStore();
   }
 
-  // 2. Pull live consumers (including newly validated accounts like BRG-03-2114) from https://twd-8135.onrender.com
+  // 2. Pull live consumers (including newly validated accounts like BRG-03-2114) from https://twd-6ew3.onrender.com
   try {
     const cResp = await fetchSystemSite("/api/consumers?includePending=true", { method: "GET" });
     const cCt = String(cResp.headers.get("content-type") || "").toLowerCase();
@@ -9782,7 +9782,7 @@ async function syncWithSystemSitePeer(forceAll = false): Promise<void> {
     // Non-fatal
   }
 
-  // 3. Push active Mobile Field Readers -> https://twd-8135.onrender.com/api/readers/register
+  // 3. Push active Mobile Field Readers -> https://twd-6ew3.onrender.com/api/readers/register
   try {
     let remoteReaderIds = new Set<string>();
     const rCheck = await fetchSystemSite("/api/readers", { method: "GET" });
@@ -9843,7 +9843,7 @@ async function syncWithSystemSitePeer(forceAll = false): Promise<void> {
     // Non-fatal
   }
 
-  // 4. Sync Pending & Approved Readings <-> https://twd-8135.onrender.com/api/readings
+  // 4. Sync Pending & Approved Readings <-> https://twd-6ew3.onrender.com/api/readings
   try {
     let systemReadingMap = new Map<string, any>();
     const rdCheck = await fetchSystemSite("/api/readings", { method: "GET" });
@@ -9904,7 +9904,7 @@ async function syncWithSystemSitePeer(forceAll = false): Promise<void> {
     // Non-fatal
   }
 
-  // 5. Bidirectional Sync of Water Meter Installation Requests <-> https://twd-8135.onrender.com/api/installations
+  // 5. Bidirectional Sync of Water Meter Installation Requests <-> https://twd-6ew3.onrender.com/api/installations
   try {
     const instResp = await fetchSystemSite("/api/installations", { method: "GET" });
     if (instResp.ok && (instResp.headers.get("content-type") || "").toLowerCase().includes("application/json")) {
