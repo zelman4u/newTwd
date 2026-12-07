@@ -4,8 +4,9 @@
  */
 
 import { mockDb } from '../mockDb';
-import { apiClient } from './apiClient';
+import { apiClient, safeBackendFetch } from './apiClient';
 import { pushIssuedConsumerToFirestore } from './firebaseDb';
+import { sendRealtimeMessage } from './realtimeSocket';
 import {
   isOfficialBillIssued,
   evaluateCanonicalAccountDelinquency,
@@ -414,6 +415,21 @@ export function scanAndUpdateAccounts(options?: { forceAllConsumers?: boolean })
     } else {
       // Account is within grace period
       if (normalizedPrevStatus === 'Disconnection Notice') {
+        if (consumer.manualDisconnectionNotice) {
+          items.push({
+            accountNumber: consumer.accountNumber,
+            name: consumer.name,
+            barangay: consumer.barangay,
+            previousStatus: prevStatus,
+            newStatus: prevStatus,
+            maxDaysOverdue: evalResult.maxDaysOverdue,
+            unpaidCycles: evalResult.unpaidCycles,
+            totalOverdueAmount: evalResult.totalOverdueAmount,
+            actionTaken: 'retained_disconnection',
+            reason: 'Manually placed under Disconnection Notice by Administration'
+          });
+          return consumer;
+        }
         const normAcc = String(consumer.accountNumber || '').replace(/^#/, '').trim().toUpperCase();
         const accountIssuedBills = readings.filter(r => {
           if (!r || !isOfficialBillIssued(r)) return false;
@@ -519,6 +535,13 @@ export function scanAndUpdateAccounts(options?: { forceAllConsumers?: boolean })
       apiClient.reconcileConsumers(changedIssuedConsumers).catch(() => {});
       changedIssuedConsumers.forEach((cc) => {
         pushIssuedConsumerToFirestore(cc, undefined, undefined, false).catch(() => {});
+        sendRealtimeMessage('CONSUMER_UPDATED', {
+          consumer: cc,
+          accountNumber: cc.accountNumber,
+          consumerEmail: cc.email,
+          userId: cc.linkedUserId,
+          status: cc.status,
+        });
       });
     }
   }
@@ -663,10 +686,9 @@ export function grantAccountExtension(
 
   consumers[index] = updated;
   mockDb.saveConsumers(consumers);
-  apiClient.reconcileConsumers([updated]).catch(() => {});
   pushIssuedConsumerToFirestore(updated, undefined, undefined, false).catch(() => {});
 
-  mockDb.addNotification({
+  const extNotif = mockDb.addNotification({
     accountNumber: consumer.accountNumber,
     consumerId: consumer.id,
     userId: consumer.linkedUserId,
@@ -675,6 +697,33 @@ export function grantAccountExtension(
     message: `Your request for a ${extensionDays}-day extension on Account #${consumer.accountNumber} has been approved by Tagoloan Water District Administration. Your disconnection deadline is now deferred until ${extensionDateStr}. Please ensure payment is remitted on or before this date to prevent service disruption.`,
     type: 'disconnection',
     remainingBalance: consumer.outstandingBalance
+  });
+
+  safeBackendFetch('/api/consumers/reconcile', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-portal': 'admin' },
+    body: JSON.stringify({
+      consumers: [updated],
+      notifications: [extNotif],
+    }),
+  }).catch(() => {});
+
+  sendRealtimeMessage('CONSUMER_UPDATED', {
+    source: 'admin_extension_granted',
+    consumer: updated,
+    accountNumber: updated.accountNumber,
+    consumerEmail: updated.email,
+    userId: updated.linkedUserId,
+    status: updated.status,
+    extensionStatus: 'approved',
+    extensionGrantedUntil: extensionDateStr,
+    notification: extNotif,
+  });
+  sendRealtimeMessage('CONSUMER_NOTIFICATION_CREATED', {
+    accountNumber: updated.accountNumber,
+    consumerEmail: updated.email,
+    userId: updated.linkedUserId,
+    notification: extNotif,
   });
 
   mockDb.addAuditLog(
@@ -732,6 +781,18 @@ export function requestAccountExtension(
   apiClient.reconcileConsumers([updated]).catch(() => {});
   pushIssuedConsumerToFirestore(updated, undefined, undefined, false).catch(() => {});
 
+  sendRealtimeMessage('CONSUMER_UPDATED', {
+    source: 'consumer_extension_requested',
+    consumer: updated,
+    accountNumber: updated.accountNumber,
+    consumerEmail: updated.email,
+    userId: updated.linkedUserId,
+    status: updated.status,
+    extensionStatus: 'pending',
+    extensionDays,
+    message: `${consumer.name} (#${consumer.accountNumber}) requested a ${extensionDays}-day disconnection extension.`,
+  });
+
   mockDb.addAuditLog(
     'consumer-portal',
     consumer.name,
@@ -778,13 +839,14 @@ export function disconnectAccount(
     statusUpdatedAt: now,
     isDisconnected: true,
     disconnectedAt: now,
+    disconnectionReason: reason,
+    manualDisconnectionNotice: undefined,
     extensionStatus: 'expired',
     blockReason: `Water service physically disconnected on ${new Date().toLocaleDateString('en-US')}. ${reason}`
   };
 
   consumers[index] = updated;
   mockDb.saveConsumers(consumers);
-  apiClient.reconcileConsumers([updated]).catch(() => {});
   pushIssuedConsumerToFirestore(updated, undefined, undefined, false).catch(() => {});
 
   // Update water meter status to inactive
@@ -817,7 +879,7 @@ export function disconnectAccount(
     });
   }
 
-  mockDb.addNotification({
+  const discNotif = mockDb.addNotification({
     accountNumber: consumer.accountNumber,
     consumerId: consumer.id,
     userId: consumer.linkedUserId,
@@ -826,6 +888,31 @@ export function disconnectAccount(
     message: `Official Notice: Water service connection for Account #${consumer.accountNumber} has been disconnected. All past billing statements and payments remain accountable to your account. To restore service, visit the Tagoloan Water District cashier to settle your balance and request reconnection.`,
     type: 'disconnection',
     remainingBalance: consumer.outstandingBalance
+  });
+
+  safeBackendFetch('/api/consumers/reconcile', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-portal': 'admin' },
+    body: JSON.stringify({
+      consumers: [updated],
+      notifications: [discNotif],
+    }),
+  }).catch(() => {});
+
+  sendRealtimeMessage('CONSUMER_UPDATED', {
+    source: 'admin_disconnected',
+    consumer: updated,
+    accountNumber: updated.accountNumber,
+    consumerEmail: updated.email,
+    userId: updated.linkedUserId,
+    status: 'disconnected',
+    notification: discNotif,
+  });
+  sendRealtimeMessage('CONSUMER_NOTIFICATION_CREATED', {
+    accountNumber: updated.accountNumber,
+    consumerEmail: updated.email,
+    userId: updated.linkedUserId,
+    notification: discNotif,
   });
 
   mockDb.addAuditLog(
@@ -873,6 +960,8 @@ export function reconnectAccount(
     statusUpdatedAt: now,
     isDisconnected: false,
     disconnectedAt: undefined,
+    disconnectionReason: undefined,
+    manualDisconnectionNotice: undefined,
     blockReason: undefined,
     disconnectionNoticeDate: undefined,
     disconnectionCutoffDate: undefined,
@@ -884,7 +973,6 @@ export function reconnectAccount(
 
   consumers[index] = updated;
   mockDb.saveConsumers(consumers);
-  apiClient.reconcileConsumers([updated]).catch(() => {});
   pushIssuedConsumerToFirestore(updated, undefined, undefined, false).catch(() => {});
 
   // Update water meter status to active
@@ -916,6 +1004,42 @@ export function reconnectAccount(
       }).catch(() => {});
     });
   }
+
+  const reconNotif = mockDb.addNotification({
+    accountNumber: updated.accountNumber,
+    consumerId: updated.id,
+    userId: updated.linkedUserId,
+    consumerEmail: updated.email,
+    title: 'Water Service Reconnected — Account Active',
+    message: `Your water service connection for Account #${updated.accountNumber} has been reconnected by Tagoloan Water District Administration. Your water line and meter are now active.`,
+    type: 'disconnection',
+    remainingBalance: updated.outstandingBalance
+  });
+
+  safeBackendFetch('/api/consumers/reconcile', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-portal': 'admin' },
+    body: JSON.stringify({
+      consumers: [updated],
+      notifications: [reconNotif],
+    }),
+  }).catch(() => {});
+
+  sendRealtimeMessage('CONSUMER_UPDATED', {
+    source: 'admin_reconnected',
+    consumer: updated,
+    accountNumber: updated.accountNumber,
+    consumerEmail: updated.email,
+    userId: updated.linkedUserId,
+    status: 'active',
+    notification: reconNotif,
+  });
+  sendRealtimeMessage('CONSUMER_NOTIFICATION_CREATED', {
+    accountNumber: updated.accountNumber,
+    consumerEmail: updated.email,
+    userId: updated.linkedUserId,
+    notification: reconNotif,
+  });
 
   mockDb.addAuditLog(
     'admin-operations',
@@ -982,6 +1106,8 @@ export function assumeAccount(
     profileUpdatedAt: now,
     isDisconnected: false,
     disconnectedAt: undefined,
+    disconnectionReason: undefined,
+    manualDisconnectionNotice: undefined,
     isAvailableForAssumption: false,
     previousAccountOwnerName: oldOwnerName,
     assumedByConsumerName: newOwnerData.name.trim(),
@@ -1000,6 +1126,14 @@ export function assumeAccount(
   mockDb.saveConsumers(consumers);
   apiClient.reconcileConsumers([updated]).catch(() => {});
   pushIssuedConsumerToFirestore(updated, undefined, undefined, false).catch(() => {});
+  sendRealtimeMessage('CONSUMER_UPDATED', {
+    source: 'admin_assumed',
+    consumer: updated,
+    accountNumber: updated.accountNumber,
+    consumerEmail: updated.email,
+    userId: updated.linkedUserId,
+    status: 'active',
+  });
 
   // If account number changed, update linked readings' accountNumber mapping
   const origNorm = String(original.accountNumber || '').replace(/^#/, '').trim().toUpperCase();

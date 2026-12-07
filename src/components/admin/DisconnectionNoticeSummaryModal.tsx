@@ -19,7 +19,10 @@ import {
 import { Consumer, MeterReading } from '../../types';
 import { Modal, NotificationModalHeader } from '../ui/Modal';
 import {
+  computeAccountOutstandingBalance,
+  evaluateCanonicalAccountDelinquency,
   isConsumerExtensionActive,
+  normalizeConsumerStatus,
   parseLocalDateEndOfDayMs,
 } from '../../utils/tariffCalculator';
 import {
@@ -35,6 +38,7 @@ interface DisconnectionNoticeSummaryModalProps {
   readings: MeterReading[];
   onGrantExtension?: (consumer: Consumer) => void;
   onDisconnectAccount?: (consumer: Consumer) => void;
+  onReconnectAccount?: (consumer: Consumer) => void;
   onAssumeAccount?: (consumer: Consumer) => void;
 }
 
@@ -45,6 +49,7 @@ export const DisconnectionNoticeSummaryModal: React.FC<DisconnectionNoticeSummar
   readings,
   onGrantExtension,
   onDisconnectAccount,
+  onReconnectAccount,
   onAssumeAccount
 }) => {
   const [selectedBarangay, setSelectedBarangay] = useState<string>('all');
@@ -53,10 +58,29 @@ export const DisconnectionNoticeSummaryModal: React.FC<DisconnectionNoticeSummar
 
   if (!isOpen) return null;
 
-  // Filter accounts under notice or disconnected
-  const noticeConsumers = consumers.filter(
-    c => c.status === 'Disconnection Notice' || (c.status as string) === 'disconnection_notice' || c.status === 'disconnected'
-  );
+  // Filter accounts under notice or disconnected using canonical status normalization
+  const noticeConsumers = consumers.filter(c => {
+    const norm = normalizeConsumerStatus(c.status, Boolean(c.isDisconnected));
+    return norm === 'Disconnection Notice' || norm === 'disconnected';
+  });
+
+  const getLiveMetrics = (c: Consumer) => {
+    const normStatus = normalizeConsumerStatus(c.status, Boolean(c.isDisconnected));
+    const delinq = evaluateCanonicalAccountDelinquency(readings, c, c.consumerType || 'Residential');
+    const liveBalance =
+      delinq.issuedBills.length > 0
+        ? computeAccountOutstandingBalance(readings, c.accountNumber, c.consumerType)
+        : Number(c.outstandingBalance || 0);
+    const liveOverdueDays =
+      delinq.maxDaysOverdue > 0
+        ? delinq.maxDaysOverdue
+        : Number(c.gracePeriodOverdueDays || 0);
+    const liveOverdueCycles =
+      delinq.overdueCycles > 0
+        ? delinq.overdueCycles
+        : Number(c.unpaidCyclesCount || 0);
+    return { normStatus, liveBalance, liveOverdueDays, liveOverdueCycles };
+  };
 
   const filteredConsumers = selectedBarangay === 'all'
     ? noticeConsumers
@@ -64,7 +88,9 @@ export const DisconnectionNoticeSummaryModal: React.FC<DisconnectionNoticeSummar
 
   const barangaysList = Array.from(new Set(noticeConsumers.map(c => c.barangay).filter(Boolean))) as string[];
 
-  const totalArrearsSum = filteredConsumers.reduce((sum, c) => sum + (c.outstandingBalance || 0), 0);
+  const totalArrearsSum = Math.round(
+    filteredConsumers.reduce((sum, c) => sum + getLiveMetrics(c).liveBalance, 0) * 100
+  ) / 100;
 
   const handlePrint = () => {
     const isSingle = activeView === 'single_notice' && Boolean(selectedConsumerForNotice);
@@ -187,13 +213,13 @@ export const DisconnectionNoticeSummaryModal: React.FC<DisconnectionNoticeSummar
                 <div className="p-3 bg-slate-950 border border-slate-800 print:border-none rounded-xl">
                   <span className="text-[10px] uppercase font-bold text-slate-400 print:text-slate-600 block">Under Notice (2 Mo.)</span>
                   <span className="text-lg font-black font-mono text-rose-400 print:text-black">
-                    {filteredConsumers.filter(c => c.status === 'Disconnection Notice' || (c.status as string) === 'disconnection_notice').length}
+                    {filteredConsumers.filter(c => normalizeConsumerStatus(c.status, Boolean(c.isDisconnected)) === 'Disconnection Notice').length}
                   </span>
                 </div>
                 <div className="p-3 bg-slate-950 border border-slate-800 print:border-none rounded-xl">
                   <span className="text-[10px] uppercase font-bold text-slate-400 print:text-slate-600 block">Disconnected (Inactive)</span>
                   <span className="text-lg font-black font-mono text-amber-400 print:text-black">
-                    {filteredConsumers.filter(c => c.status === 'disconnected').length}
+                    {filteredConsumers.filter(c => normalizeConsumerStatus(c.status, Boolean(c.isDisconnected)) === 'disconnected').length}
                   </span>
                 </div>
                 <div className="p-3 bg-slate-950 border border-slate-800 print:border-none rounded-xl">
@@ -228,11 +254,13 @@ export const DisconnectionNoticeSummaryModal: React.FC<DisconnectionNoticeSummar
                       </tr>
                     ) : (
                       filteredConsumers.map((c, idx) => {
+                        const metrics = getLiveMetrics(c);
                         const hasApprovedExt = c.extensionStatus === 'approved' && Boolean(c.extensionGrantedUntil);
                         const hasActiveExt = isConsumerExtensionActive(c);
+                        const hasPendingExt = c.extensionStatus === 'pending';
                         const extDeadlineMs = hasApprovedExt ? parseLocalDateEndOfDayMs(c.extensionGrantedUntil) : 0;
                         const isExpiredExt = hasApprovedExt && extDeadlineMs > 0 && extDeadlineMs < Date.now();
-                        const isDisc = c.status === 'disconnected';
+                        const isDisc = metrics.normStatus === 'disconnected';
 
                         return (
                           <tr key={c.accountNumber || idx} className="hover:bg-slate-800/40 print:hover:bg-transparent">
@@ -254,10 +282,14 @@ export const DisconnectionNoticeSummaryModal: React.FC<DisconnectionNoticeSummar
                               {c.meterNumber || 'Unassigned'}
                             </td>
                             <td className="px-3 py-2.5 text-right font-mono text-slate-300 print:text-black whitespace-nowrap">
-                              {c.gracePeriodOverdueDays || 60}d ({c.unpaidCyclesCount || 2} cycles)
+                              {metrics.liveOverdueDays > 0
+                                ? `${metrics.liveOverdueDays}d (${Math.max(1, metrics.liveOverdueCycles)} cycle${metrics.liveOverdueCycles === 1 ? '' : 's'})`
+                                : c.manualDisconnectionNotice
+                                  ? 'Admin Notice'
+                                  : '60d+ (2+ cycles)'}
                             </td>
                             <td className="px-3 py-2.5 text-right font-mono font-black text-rose-400 print:text-black whitespace-nowrap">
-                              ₱{(c.outstandingBalance || 0).toFixed(2)}
+                              ₱{metrics.liveBalance.toFixed(2)}
                             </td>
                             <td className="px-3 py-2.5 text-[11px]">
                               {isDisc ? (
@@ -265,8 +297,12 @@ export const DisconnectionNoticeSummaryModal: React.FC<DisconnectionNoticeSummar
                                   Disconnected {c.isAvailableForAssumption ? '• 6 Mo. (Assume Ready)' : ''}
                                 </span>
                               ) : hasActiveExt ? (
-                                <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-black uppercase bg-amber-950 text-amber-300 border border-amber-800 print:border-black">
+                                <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-black uppercase bg-emerald-950 text-emerald-300 border border-emerald-800 print:border-black">
                                   Extension: Until {c.extensionGrantedUntil}
+                                </span>
+                              ) : hasPendingExt ? (
+                                <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-black uppercase bg-amber-950 text-amber-300 border border-amber-800 print:border-black">
+                                  Extension Requested ({c.extensionDays || 5}d)
                                 </span>
                               ) : isExpiredExt ? (
                                 <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-black uppercase bg-rose-950 text-rose-300 border border-rose-800 print:border-black">
@@ -309,6 +345,16 @@ export const DisconnectionNoticeSummaryModal: React.FC<DisconnectionNoticeSummar
                                     title="Physically disconnect account"
                                   >
                                     Disconnect
+                                  </button>
+                                )}
+                                {isDisc && onReconnectAccount && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onReconnectAccount(c)}
+                                    className="px-2 py-1 bg-emerald-600/20 hover:bg-emerald-600 text-emerald-300 hover:text-white text-[10px] font-bold rounded-lg border border-emerald-600/40 cursor-pointer"
+                                    title="Reconnect water service and reactivate meter"
+                                  >
+                                    Reconnect
                                   </button>
                                 )}
                                 {isDisc && c.isAvailableForAssumption && onAssumeAccount && (
@@ -390,7 +436,7 @@ export const DisconnectionNoticeSummaryModal: React.FC<DisconnectionNoticeSummar
                     Dear Consumer,
                   </p>
                   <p>
-                    Our administrative billing records indicate that your water utility account has exceeded <strong>two (2) months of unpaid billing cycles</strong> with an accumulated outstanding arrears balance of <strong className="text-rose-400 print:text-black font-mono tabular-nums">₱{(selectedConsumerForNotice.outstandingBalance || 0).toFixed(2)}</strong>.
+                    Our administrative billing records indicate that your water utility account has exceeded <strong>two (2) months of unpaid billing cycles</strong> with an accumulated outstanding arrears balance of <strong className="text-rose-400 print:text-black font-mono tabular-nums">₱{getLiveMetrics(selectedConsumerForNotice).liveBalance.toFixed(2)}</strong>.
                   </p>
                   <p>
                     In accordance with Tagoloan Water District operational regulations, please be advised that our field disconnection team is scheduled to <strong>physically disconnect your water service connection</strong> within <strong>five (5) working days</strong> from the receipt of this notice, unless full payment or an approved extension agreement is executed.

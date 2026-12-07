@@ -494,7 +494,7 @@ export const UploadReceiptModal: React.FC<UploadReceiptModalProps> = ({
             normStatus === 'blocked';
           const shouldRestore =
             isNoticeOrBlocked &&
-            (newTotalArrears <= 0.5 || !evalAfter.isGracePeriodNoticeEligible);
+            (newTotalArrears <= 0.5 || (!c.manualDisconnectionNotice && !evalAfter.isGracePeriodNoticeEligible));
           const finalStatus = shouldRestore ? 'active' : normStatus;
           const nextC: Consumer = {
             ...c,
@@ -506,6 +506,7 @@ export const UploadReceiptModal: React.FC<UploadReceiptModalProps> = ({
                   statusUpdatedAt: nowPayIso,
                   disconnectionNoticeDate: undefined,
                   disconnectionCutoffDate: undefined,
+                  manualDisconnectionNotice: undefined,
                   blockReason: undefined,
                   gracePeriodOverdueDays: 0,
                   unpaidCyclesCount: 0,

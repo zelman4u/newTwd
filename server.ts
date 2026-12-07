@@ -3099,12 +3099,19 @@ app.post("/api/consumers/reconcile", (req, res) => {
             lastReadingDate: ic.lastReadingDate || existing.lastReadingDate || new Date().toISOString().split("T")[0],
             linkedUserId: existing.linkedUserId || icUid,
             status: resolvedStatus as MobileConsumerSync["status"],
+            isDisconnected: resolvedStatus === "disconnected",
+            disconnectedAt: resolvedStatus === "disconnected" ? (ic.disconnectedAt || existing.disconnectedAt) : undefined,
+            disconnectionReason: resolvedStatus === "disconnected" ? (ic.disconnectionReason || existing.disconnectionReason) : undefined,
+            manualDisconnectionNotice:
+              resolvedStatus === "Disconnection Notice"
+                ? Boolean((ic as any).manualDisconnectionNotice ?? (existing as any).manualDisconnectionNotice)
+                : undefined,
             statusUpdatedAt: resolvedStatusTs > 0 ? new Date(resolvedStatusTs).toISOString() : (ic.statusUpdatedAt || existing.statusUpdatedAt),
             disconnectionNoticeDate: resolvedNoticeDate,
             disconnectionCutoffDate: resolvedCutoffDate,
             blockReason: resolvedBlockReason,
             isRegistered: true
-          };
+          } as MobileConsumerSync;
           reconcileConsumerDisconnectionStateServer(merged);
           syncedConsumers[matchIdx] = merged;
           const ensuredNotif = ensureIssuedConsumerNotificationServer(merged);
@@ -8477,9 +8484,14 @@ function reconcileConsumerDisconnectionStateServer(
         }
       });
     }
+    // Respect explicit Admin-set manual Disconnection Notice (cleared only on explicit Admin change or payment settlement)
+    if (isCurrentlyNotice && Boolean((consumer as any).manualDisconnectionNotice)) {
+      return { changed, daysOverdue: maxDaysOverdue, unpaidCycles: overdueCycles, totalOverdueAmount };
+    }
     // Balance is settled in full or fewer than 2 overdue distinct billing months
     if (isCurrentlyNotice && (accountIssuedBills.length > 0 || ledgerIsConfirmed || hasKnownZeroBalance)) {
       consumer.status = "active";
+      (consumer as any).manualDisconnectionNotice = undefined;
       consumer.statusUpdatedAt = new Date().toISOString();
       consumer.disconnectionNoticeDate = undefined;
       consumer.disconnectionCutoffDate = undefined;

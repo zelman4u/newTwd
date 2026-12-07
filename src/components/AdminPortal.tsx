@@ -157,6 +157,7 @@ import {
   getReadingEffectiveBillAmount,
   getReadingTotalAssessment,
   isAccountDisconnectionPartialLocked,
+  isConsumerExtensionActive,
   isOfficialBaselineSchemaConfig,
   isOfficialBillIssued,
   normalizeConsumerStatus,
@@ -464,7 +465,7 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
 
   // Filtering & Search states for Consumer Database
   const [consumerSearch, setConsumerSearch] = useState('');
-  const [consumerStatusFilter, setConsumerStatusFilter] = useState<'all' | 'active' | 'pending_approval' | 'inactive' | 'blocked' | 'archived' | 'Disconnection Notice' | 'disconnected'>('all');
+  const [consumerStatusFilter, setConsumerStatusFilter] = useState<'all' | 'active' | 'pending_approval' | 'inactive' | 'inactive_archived' | 'blocked' | 'archived' | 'Disconnection Notice' | 'disconnected'>('all');
   const [consumerTypeFilter, setConsumerTypeFilter] = useState<'all' | 'Residential' | 'Commercial'>('all');
   const [consumerBarangayFilter, setConsumerBarangayFilter] = useState<string>('all');
   const [consumerSortBy, setConsumerSortBy] = useState<'recent' | 'name_asc' | 'name_desc' | 'account_asc' | 'balance_desc'>('recent');
@@ -1390,8 +1391,10 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                 if (ac.statusUpdatedAt) existing.statusUpdatedAt = ac.statusUpdatedAt;
                 if (ac.disconnectionNoticeDate) existing.disconnectionNoticeDate = ac.disconnectionNoticeDate;
                 if (ac.disconnectionCutoffDate) existing.disconnectionCutoffDate = ac.disconnectionCutoffDate;
+                if (ac.manualDisconnectionNotice !== undefined) existing.manualDisconnectionNotice = ac.manualDisconnectionNotice;
                 if (ac.blockReason) existing.blockReason = ac.blockReason;
                 if (ac.disconnectedAt) existing.disconnectedAt = ac.disconnectedAt;
+                if (ac.disconnectionReason) existing.disconnectionReason = ac.disconnectionReason;
                 hasChanges = true;
               } else if (ac.status && !isPendingConsumerStatus(ac.status)) {
                 const acStatus = normalizeConsumerStatus(ac.status, Boolean(ac.isDisconnected));
@@ -1409,6 +1412,7 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                   if (acStatus === 'active') {
                     existing.disconnectionNoticeDate = undefined;
                     existing.disconnectionCutoffDate = undefined;
+                    existing.manualDisconnectionNotice = undefined;
                     existing.blockReason = undefined;
                     existing.disconnectedAt = undefined;
                     existing.disconnectionReason = undefined;
@@ -1417,6 +1421,7 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                   } else {
                     if (ac.disconnectionNoticeDate !== undefined) existing.disconnectionNoticeDate = ac.disconnectionNoticeDate;
                     if (ac.disconnectionCutoffDate !== undefined) existing.disconnectionCutoffDate = ac.disconnectionCutoffDate;
+                    if (ac.manualDisconnectionNotice !== undefined) existing.manualDisconnectionNotice = ac.manualDisconnectionNotice;
                     if (ac.blockReason !== undefined) existing.blockReason = ac.blockReason;
                     if (ac.disconnectedAt !== undefined) existing.disconnectedAt = ac.disconnectedAt;
                     if (ac.disconnectionReason !== undefined) existing.disconnectionReason = ac.disconnectionReason;
@@ -1442,6 +1447,27 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
               if (typeof ac.unpaidCyclesCount === 'number' && existing.unpaidCyclesCount !== ac.unpaidCyclesCount && canSyncServerBal) {
                 existing.unpaidCyclesCount = ac.unpaidCyclesCount;
                 hasChanges = true;
+              }
+              if (typeof ac.isAvailableForAssumption === 'boolean' && existing.isAvailableForAssumption !== ac.isAvailableForAssumption && canSyncServerBal) {
+                existing.isAvailableForAssumption = ac.isAvailableForAssumption;
+                hasChanges = true;
+              }
+              // Sync profile edits (name, address, barangay, sitio, contact, classification, business info) when server has newer profileUpdatedAt
+              const srvProfTs = ac.profileUpdatedAt ? Date.parse(ac.profileUpdatedAt) || 0 : 0;
+              const locProfTs = existing.profileUpdatedAt ? Date.parse(existing.profileUpdatedAt) || 0 : 0;
+              if (srvProfTs > locProfTs) {
+                if (ac.name && ac.name !== existing.name) { existing.name = ac.name; hasChanges = true; }
+                if (ac.address && ac.address !== existing.address) { existing.address = ac.address; hasChanges = true; }
+                if (ac.barangay && ac.barangay !== existing.barangay) { existing.barangay = ac.barangay; hasChanges = true; }
+                if (ac.barangayId && ac.barangayId !== existing.barangayId) { existing.barangayId = ac.barangayId; hasChanges = true; }
+                if (ac.sitioZone !== undefined && ac.sitioZone !== existing.sitioZone) { existing.sitioZone = ac.sitioZone; hasChanges = true; }
+                if (ac.contactNumber && ac.contactNumber !== existing.contactNumber) { existing.contactNumber = ac.contactNumber; hasChanges = true; }
+                if (ac.email && ac.email !== existing.email) { existing.email = ac.email; hasChanges = true; }
+                if (ac.consumerType && ac.consumerType !== existing.consumerType) { existing.consumerType = ac.consumerType; hasChanges = true; }
+                if (ac.businessName !== undefined && ac.businessName !== existing.businessName) { existing.businessName = ac.businessName; hasChanges = true; }
+                if (ac.businessType !== undefined && ac.businessType !== existing.businessType) { existing.businessType = ac.businessType; hasChanges = true; }
+                if (ac.householdInfo !== undefined && ac.householdInfo !== existing.householdInfo) { existing.householdInfo = ac.householdInfo; hasChanges = true; }
+                existing.profileUpdatedAt = ac.profileUpdatedAt;
               }
               if (typeof ac.currentReading === 'number' && (!existing.lastReadingDate || (ac.lastReadingDate && ac.lastReadingDate >= existing.lastReadingDate))) {
                 if (existing.currentReading !== ac.currentReading) {
@@ -2300,6 +2326,22 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
             mockDb.saveConsumers(nextConsumers);
             applyIfChanged(setConsumers, nextConsumers);
           }
+          if (data.payload?.source === 'consumer_extension_requested') {
+            const extKey = `admin-ext-req:${incAccNorm}:${incConsumer.extensionRequestedAt || incConsumer.extensionDays || 'pending'}`;
+            emitAdminToastOnce(
+              extKey,
+              () => {
+                toast.info(
+                  'Extension Request Received',
+                  data.payload?.message || `${incConsumer.name || 'Consumer'} (#${incConsumer.accountNumber}) requested a ${incConsumer.extensionDays || 5}-day disconnection extension.`,
+                  5000,
+                  { sessionDedupeKey: extKey }
+                );
+              },
+              15000,
+              true
+            );
+          }
         }
         loadAllDataFromStore(false);
       } else if (data.type === 'service:grace_period_scan_complete') {
@@ -2596,11 +2638,14 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
     }
 
     const hasIssuedAccount = isRealIssuedAccountNumber(selectedConsumerModal.accountNumber);
+    const prevNormStatus = normalizeConsumerStatus(selectedConsumerModal.status, Boolean(selectedConsumerModal.isDisconnected));
     const nextEditStatus: Consumer['status'] = hasIssuedAccount
       ? normalizeConsumerStatus(modalEditStatus || 'active', modalEditStatus === 'disconnected')
       : (isPendingConsumerStatus(selectedConsumerModal.status) ? selectedConsumerModal.status : 'pending_approval');
     const clearNoticeFields = nextEditStatus === 'active';
+    const isManualNotice = nextEditStatus === 'Disconnection Notice';
     const nowStatusIso = new Date().toISOString();
+    const defaultCutoffDate = new Date(Date.now() + 5 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
     const updated: Consumer = {
       ...selectedConsumerModal,
       name: modalEditName,
@@ -2613,15 +2658,30 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
       householdInfo: modalEditConsumerType === 'Residential' ? modalEditHouseholdInfo : undefined,
       status: nextEditStatus,
       isDisconnected: nextEditStatus === 'disconnected',
-      ...(nextEditStatus === 'disconnected' && !selectedConsumerModal.disconnectedAt ? { disconnectedAt: nowStatusIso } : {}),
+      ...(nextEditStatus === 'disconnected'
+        ? {
+            disconnectedAt: selectedConsumerModal.disconnectedAt || nowStatusIso,
+            manualDisconnectionNotice: undefined,
+          }
+        : {}),
+      ...(isManualNotice
+        ? {
+            manualDisconnectionNotice: true,
+            disconnectionNoticeDate: selectedConsumerModal.disconnectionNoticeDate || nowStatusIso,
+            disconnectionCutoffDate: selectedConsumerModal.disconnectionCutoffDate || defaultCutoffDate,
+          }
+        : {}),
       profileUpdatedAt: nowStatusIso,
-      statusUpdatedAt: nextEditStatus !== selectedConsumerModal.status ? nowStatusIso : (selectedConsumerModal.statusUpdatedAt || nowStatusIso),
+      statusUpdatedAt: nextEditStatus !== prevNormStatus ? nowStatusIso : (selectedConsumerModal.statusUpdatedAt || nowStatusIso),
       ...(clearNoticeFields ? {
         disconnectionNoticeDate: undefined,
         disconnectionCutoffDate: undefined,
+        manualDisconnectionNotice: undefined,
         blockReason: undefined,
         disconnectedAt: undefined,
         disconnectionReason: undefined,
+        extensionStatus: undefined,
+        extensionGrantedUntil: undefined,
         gracePeriodOverdueDays: 0,
         unpaidCyclesCount: 0,
       } : {}),
@@ -2633,8 +2693,10 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
         selectedConsumerModal.email ||
         selectedConsumerModal.linkedUserId
       );
+      const selAccClean = String(selectedConsumerModal.accountNumber || '').replace(/^#/, '').trim().toUpperCase();
+      const itemAccClean = String(item.accountNumber || '').replace(/^#/, '').trim().toUpperCase();
       const isTarget =
-        (selectedConsumerModal.accountNumber && item.accountNumber === selectedConsumerModal.accountNumber) ||
+        (selAccClean && itemAccClean && itemAccClean === selAccClean) ||
         (selectedConsumerModal.email && item.email && item.email.toLowerCase() === selectedConsumerModal.email.toLowerCase()) ||
         (selectedConsumerModal.linkedUserId && item.linkedUserId === selectedConsumerModal.linkedUserId) ||
         (!hasStrongKey &&
@@ -2650,6 +2712,45 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
     mockDb.saveConsumers(newConsumers);
     setConsumers(newConsumers);
     setSelectedConsumerModal(updated);
+
+    // Keep linked Water Meter status synchronized when Admin toggles Disconnected <-> Active via Edit modal
+    if (hasIssuedAccount && (nextEditStatus === 'disconnected' || (prevNormStatus === 'disconnected' && nextEditStatus === 'active'))) {
+      const targetMeterStatus: 'active' | 'inactive' = nextEditStatus === 'disconnected' ? 'inactive' : 'active';
+      const targetAccUpper = String(updated.accountNumber || '').replace(/^#/, '').trim().toUpperCase();
+      const targetMeterUpper = String(updated.meterNumber || '').trim().toUpperCase();
+      const changedMeters: WaterMeter[] = [];
+      const nextMetersList = mockDb.getMeters().map(m => {
+        const mAcc = String(m.linkedAccountNumber || '').replace(/^#/, '').trim().toUpperCase();
+        const mNum = String(m.meterNumber || '').trim().toUpperCase();
+        if ((targetAccUpper && mAcc === targetAccUpper) || (targetMeterUpper && mNum === targetMeterUpper)) {
+          const nextM: WaterMeter = {
+            ...m,
+            status: targetMeterStatus,
+            statusUpdatedAt: nowStatusIso,
+            remarks:
+              targetMeterStatus === 'inactive'
+                ? `Disconnected via Admin Consumer Profile on ${new Date().toLocaleDateString('en-US')}`
+                : `Reconnected via Admin Consumer Profile on ${new Date().toLocaleDateString('en-US')}`,
+          };
+          changedMeters.push(nextM);
+          return nextM;
+        }
+        return m;
+      });
+      if (changedMeters.length > 0) {
+        mockDb.saveMeters(nextMetersList);
+        setMeters(nextMetersList);
+        apiClient.reconcileMeters(changedMeters).catch(() => {});
+        changedMeters.forEach(um => {
+          apiClient.syncMeterStatus(um.meterNumber, {
+            status: targetMeterStatus,
+            remarks: um.remarks,
+            updatedBy: currentUser.name,
+            linkedAccountNumber: updated.accountNumber,
+          }).catch(() => {});
+        });
+      }
+    }
 
     // Keep linked consumer user login record synced with updated name/email/phone
     const currentUsersList = mockDb.getUsers();
@@ -2678,19 +2779,28 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
       apiClient.reconcileConsumers([updated]).catch(() => {});
     }
 
-    // Sync update to backend server
+    // Sync update to backend server & push live realtime update to Consumer Portal
     safeBackendFetch('/api/consumers', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(updated)
     }).catch(() => {});
 
+    sendRealtimeMessage('CONSUMER_UPDATED', {
+      source: 'admin_profile_edit',
+      consumer: updated,
+      accountNumber: updated.accountNumber,
+      consumerEmail: updated.email,
+      userId: updated.linkedUserId,
+      status: updated.status,
+    });
+
     mockDb.addAuditLog(
       currentUser.id,
       currentUser.name,
       'admin',
       'Edit Consumer Profile',
-      `Updated profile details for consumer #${selectedConsumerModal.accountNumber} (${updated.name}).`
+      `Updated profile details for consumer #${selectedConsumerModal.accountNumber} (${updated.name}). Status: ${updated.status}.`
     );
 
     loadAllDataFromStore();
@@ -5160,14 +5270,28 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
     );
   };
 
+  // Unified canonical helper: whether a consumer record is pending official Account # / Meter issuance
+  const isConsumerRecordPending = (c: Consumer): boolean =>
+    !isRealIssuedAccountNumber(c.accountNumber) || isPendingConsumerStatus(c.status);
+
+  // Unified live balance helper for Consumers module (uses canonical issued bills when present, falling back to cached consumer balance)
+  const getLiveConsumerBalance = (c: Consumer): number => {
+    if (!isRealIssuedAccountNumber(c.accountNumber)) return 0;
+    const accNorm = String(c.accountNumber || '').replace(/^#/, '').trim().toUpperCase();
+    const hasIssued = readings.some(
+      r =>
+        String(r.accountNumber || '').replace(/^#/, '').trim().toUpperCase() === accNorm &&
+        r.status !== 'cancelled' &&
+        isOfficialBillIssued(r)
+    );
+    return hasIssued
+      ? computeAccountOutstandingBalance(readings, c.accountNumber, c.consumerType)
+      : Number(c.outstandingBalance || 0);
+  };
+
   // Filtered and sorted consumers list logic
   const filteredConsumers = consumers.filter(c => {
-    // Check if pending ID issuance or pending meter installation
-    const isPending = !c.accountNumber || 
-                      c.accountNumber.trim() === '' || 
-                      c.accountNumber.toUpperCase().startsWith('PENDING') || 
-                      c.accountNumber.toUpperCase() === 'PENDING ADMIN ISSUANCE' || 
-                      isPendingConsumerStatus(c.status);
+    const isPending = isConsumerRecordPending(c);
 
     // 1. Smart Search Matcher: multi-token + compact ID/phone normalization across all consumer fields
     const matchesSearch = smartMatch(consumerSearch, [
@@ -5198,7 +5322,9 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
           ? normStatus === 'Disconnection Notice'
           : consumerStatusFilter === 'disconnected'
             ? normStatus === 'disconnected'
-            : (!isPending && normStatus === normalizeConsumerStatus(consumerStatusFilter, false)));
+            : consumerStatusFilter === 'inactive_archived'
+              ? (!isPending && (normStatus === 'inactive' || normStatus === 'archived'))
+              : (!isPending && normStatus === normalizeConsumerStatus(consumerStatusFilter, false)));
 
     // 3. Consumer Classification Matcher
     const matchesType = 
@@ -5215,8 +5341,8 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
   }).sort((a, b) => {
     // 1. Pending accounts without issued IDs ALWAYS sit at the very top of the list
     // so administrators can immediately see new accounts without scrolling or searching
-    const aPending = !a.accountNumber || a.accountNumber.trim() === '' || a.accountNumber.toUpperCase().startsWith('PENDING') || a.accountNumber.toUpperCase() === 'PENDING ADMIN ISSUANCE' || a.accountNumber.toUpperCase() === 'UNASSIGNED' || a.accountNumber.toUpperCase() === 'UNISSUED' || isPendingConsumerStatus(a.status);
-    const bPending = !b.accountNumber || b.accountNumber.trim() === '' || b.accountNumber.toUpperCase().startsWith('PENDING') || b.accountNumber.toUpperCase() === 'PENDING ADMIN ISSUANCE' || b.accountNumber.toUpperCase() === 'UNASSIGNED' || b.accountNumber.toUpperCase() === 'UNISSUED' || isPendingConsumerStatus(b.status);
+    const aPending = isConsumerRecordPending(a);
+    const bPending = isConsumerRecordPending(b);
 
     if (aPending && !bPending) return -1;
     if (!aPending && bPending) return 1;
@@ -5240,7 +5366,7 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
       return aAcc.localeCompare(bAcc, undefined, { numeric: true, sensitivity: 'base' }) || compareConsumersCanonical(a, b);
     }
     if (consumerSortBy === 'balance_desc') {
-      return (b.outstandingBalance || 0) - (a.outstandingBalance || 0) || compareConsumersCanonical(a, b);
+      return getLiveConsumerBalance(b) - getLiveConsumerBalance(a) || compareConsumersCanonical(a, b);
     }
 
     // Default 'recent': newest created or registered accounts at the top with deterministic canonical tie-breaker
@@ -7841,7 +7967,17 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                           onClick={() => {
                             const headers = ['Name', 'Email', 'Phone', 'Barangay', 'Sitio / Zone', 'Classification', 'Status', 'Account Number', 'Meter Tag Number', 'Address', 'Outstanding Balance'];
                             const rows = filteredConsumers.map(c => [
-                              c.name, c.email, c.contactNumber, c.barangay || '', c.sitioZone || '', c.consumerType || 'Residential', c.status.toUpperCase(), c.accountNumber, c.meterNumber, c.address, c.outstandingBalance || 0
+                              c.name,
+                              c.email,
+                              c.contactNumber,
+                              c.barangay || '',
+                              c.sitioZone || '',
+                              c.consumerType || 'Residential',
+                              normalizeConsumerStatus(c.status, Boolean(c.isDisconnected)).toUpperCase(),
+                              c.accountNumber,
+                              c.meterNumber,
+                              c.address,
+                              getLiveConsumerBalance(c).toFixed(2)
                             ]);
                             exportToCsv('twd_consumers_master_export.csv', headers, rows);
                           }}
@@ -7856,7 +7992,7 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                     {/* New Consumer Registrations Alert Banner */}
                     {pendingCount > 0 && (() => {
                       const newestPending = [...consumers]
-                        .filter(c => !c.accountNumber || c.accountNumber.trim() === '' || c.accountNumber.toUpperCase().startsWith('PENDING') || c.accountNumber.toUpperCase() === 'PENDING ADMIN ISSUANCE' || isPendingConsumerStatus(c.status))
+                        .filter(c => isConsumerRecordPending(c))
                         .sort((a, b) => {
                           const aTime = a.createdAt || (a.registrationDate ? new Date(a.registrationDate).getTime() : 0);
                           const bTime = b.createdAt || (b.registrationDate ? new Date(b.registrationDate).getTime() : 0);
@@ -8069,16 +8205,16 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                       </button>
 
                       <button
-                        onClick={() => setConsumerStatusFilter('inactive')}
+                        onClick={() => setConsumerStatusFilter('inactive_archived')}
                         className={`px-3.5 py-2 rounded-xl text-xs font-black uppercase tracking-wider transition shrink-0 flex items-center space-x-2 ${
-                          consumerStatusFilter === 'inactive' || consumerStatusFilter === 'archived'
+                          consumerStatusFilter === 'inactive_archived' || consumerStatusFilter === 'inactive' || consumerStatusFilter === 'archived'
                             ? 'bg-slate-700 text-white shadow-md'
                             : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
                         }`}
                       >
                         <span>Inactive / Archived</span>
                         <span className={`text-[10px] px-2 py-0.5 rounded-full font-mono ${
-                          consumerStatusFilter === 'inactive' || consumerStatusFilter === 'archived' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700'
+                          consumerStatusFilter === 'inactive_archived' || consumerStatusFilter === 'inactive' || consumerStatusFilter === 'archived' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700'
                         }`}>
                           {inactiveCount}
                         </span>
@@ -8115,9 +8251,10 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                               <option value="Disconnection Notice">⚠️ Disconnection Notice</option>
                               <option value="disconnected">🔌 Disconnected</option>
                               <option value="pending_approval">Pending ID Issuance</option>
-                              <option value="inactive">Inactive</option>
+                              <option value="inactive_archived">Inactive / Archived</option>
+                              <option value="inactive">Inactive Only</option>
                               <option value="blocked">Blocked</option>
-                              <option value="archived">Archived</option>
+                              <option value="archived">Archived Only</option>
                             </select>
                             <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2.5 text-slate-500">
                               <Filter className="h-3.5 w-3.5" />
@@ -8340,7 +8477,7 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                                 return paginatedConsumers.map((c, cIdx) => {
                                 const addrParts = c.address.split(',').map(p => p.trim());
                                 const barangayDisplay = c.barangay || (addrParts.length >= 2 ? addrParts[1] : c.address);
-                                const isPending = !c.accountNumber || c.accountNumber.trim() === '' || c.accountNumber.toUpperCase().startsWith('PENDING') || c.accountNumber.toUpperCase() === 'PENDING ADMIN ISSUANCE' || isPendingConsumerStatus(c.status);
+                                const isPending = isConsumerRecordPending(c);
                                 const rowGate = isPending ? canAdminIssueIdentifiersForConsumer(c, installationRequests) : null;
 
                                 const isDupAccount = Boolean(c.accountNumber && !c.accountNumber.toUpperCase().startsWith('PENDING') && duplicateAccounts.has(c.accountNumber.trim().toUpperCase()));
@@ -8494,6 +8631,13 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                                     <td className="px-3 py-3.5 text-center whitespace-nowrap">
                                       {(() => {
                                         const rowNormStatus = normalizeConsumerStatus(c.status, Boolean(c.isDisconnected));
+                                        const rowHasActiveExt = isConsumerExtensionActive(c);
+                                        const rowHasPendingExt = c.extensionStatus === 'pending';
+                                        const rowDelinq =
+                                          rowNormStatus === 'Disconnection Notice' && !isPending
+                                            ? evaluateCanonicalAccountDelinquency(readings, c, c.consumerType || 'Residential')
+                                            : null;
+                                        const rowOverdueDays = rowDelinq?.maxDaysOverdue || c.gracePeriodOverdueDays || 0;
                                         return (
                                       <div className="flex flex-col items-center justify-center space-y-1">
                                         <span className={`inline-block px-2.5 py-0.5 rounded text-[9px] font-black uppercase border shrink-0 ${
@@ -8526,9 +8670,23 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                                             : rowNormStatus.toUpperCase()}
                                         </span>
                                         {rowNormStatus === 'Disconnection Notice' && (
-                                          <span className="text-[8px] font-black text-rose-400 block uppercase tracking-tight">
-                                            {c.gracePeriodOverdueDays ? `${c.gracePeriodOverdueDays}d Overdue` : '90+ Days Overdue'}
-                                          </span>
+                                          rowHasActiveExt ? (
+                                            <span className="text-[8px] font-black text-emerald-300 bg-emerald-950/70 border border-emerald-700/60 px-1.5 py-0.5 rounded block uppercase tracking-tight">
+                                              Ext. until {c.extensionGrantedUntil}
+                                            </span>
+                                          ) : rowHasPendingExt ? (
+                                            <span className="text-[8px] font-black text-amber-300 bg-amber-950/70 border border-amber-700/60 px-1.5 py-0.5 rounded block uppercase tracking-tight">
+                                              Ext. Requested ({c.extensionDays || 5}d)
+                                            </span>
+                                          ) : (
+                                            <span className="text-[8px] font-black text-rose-400 block uppercase tracking-tight">
+                                              {rowOverdueDays > 0
+                                                ? `${rowOverdueDays}d Overdue`
+                                                : c.manualDisconnectionNotice
+                                                  ? 'Admin Notice'
+                                                  : '60+ Days Overdue'}
+                                            </span>
+                                          )
                                         )}
                                         <span className={`text-[9px] font-bold shrink-0 ${c.isRegistered ? 'text-emerald-400' : 'text-slate-400'}`}>
                                           {c.isRegistered ? '• Registered' : '• Offline'}
@@ -8654,7 +8812,35 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                                           </>
                                         )}
 
-                                        {/* Disconnected 6+ months: Assume Account Button */}
+                                        {/* Disconnected: Reconnect Button + 6+ Months Assume Account Button */}
+                                        {normalizeConsumerStatus(c.status, Boolean(c.isDisconnected)) === 'disconnected' && (
+                                          <button
+                                            type="button"
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              const res = reconnectAccount(c.accountNumber, currentUser.name);
+                                              if (res.success && res.updatedConsumer) {
+                                                setConsumers(prev =>
+                                                  prev.map(item =>
+                                                    String(item.accountNumber || '').replace(/^#/, '').trim().toUpperCase() ===
+                                                    String(res.updatedConsumer!.accountNumber || '').replace(/^#/, '').trim().toUpperCase()
+                                                      ? res.updatedConsumer!
+                                                      : item
+                                                  )
+                                                );
+                                                setMeters(mockDb.getMeters());
+                                                toast.success('Account Reconnected', res.message);
+                                              } else {
+                                                toast.error('Reconnection Error', res.message);
+                                              }
+                                            }}
+                                            className="px-2 py-1.5 bg-emerald-600/20 hover:bg-emerald-600 text-emerald-300 hover:text-white font-bold rounded-lg text-xs flex items-center space-x-1 transition border border-emerald-500/40 cursor-pointer shrink-0"
+                                            title="Reconnect water service & reactivate meter"
+                                          >
+                                            <RotateCcw className="h-3.5 w-3.5 shrink-0" />
+                                            <span>Reconnect</span>
+                                          </button>
+                                        )}
                                         {normalizeConsumerStatus(c.status, Boolean(c.isDisconnected)) === 'disconnected' && c.isAvailableForAssumption && (
                                           <button
                                             type="button"
@@ -11731,7 +11917,9 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                             normCashierConsumerStatus === 'Disconnection Notice' ||
                             normCashierConsumerStatus === 'blocked';
                           const shouldRestoreStatus = Boolean(
-                            isNoticeOrBlockedStatus && (newConsumerArrears <= 0.5 || !evalAfterPay.isExceeded)
+                            isNoticeOrBlockedStatus &&
+                              (newConsumerArrears <= 0.5 ||
+                                (!selectedPaymentAccount.manualDisconnectionNotice && !evalAfterPay.isExceeded))
                           );
 
                           const updatedTargetConsumer: Consumer = {
@@ -11741,6 +11929,7 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                               ? {
                                   status: 'active' as const,
                                   isDisconnected: false,
+                                  manualDisconnectionNotice: undefined,
                                   statusUpdatedAt: nowPayStatusIso,
                                   disconnectionNoticeDate: undefined,
                                   disconnectionCutoffDate: undefined,
@@ -13268,17 +13457,25 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
 
               {/* VIEW TAB */}
               {consumerModalTab === 'view' && (() => {
-                const allR = mockDb.getReadings();
-                const isIssued = selectedConsumerModal.accountNumber && selectedConsumerModal.accountNumber.trim() !== '' && !selectedConsumerModal.accountNumber.startsWith('PENDING');
+                const allR = readings.length > 0 ? readings : mockDb.getReadings();
+                const isIssued = isRealIssuedAccountNumber(selectedConsumerModal.accountNumber);
+                const modalAccNorm = String(selectedConsumerModal.accountNumber || '').replace(/^#/, '').trim().toUpperCase();
+                const modalMeterNorm = String(selectedConsumerModal.meterNumber || '').trim().toUpperCase();
                 const modalReadings = isIssued
-                  ? allR.filter(r => r.accountNumber === selectedConsumerModal.accountNumber || (selectedConsumerModal.meterNumber && r.meterNumber === selectedConsumerModal.meterNumber))
+                  ? allR.filter(
+                      r =>
+                        String(r.accountNumber || '').replace(/^#/, '').trim().toUpperCase() === modalAccNorm ||
+                        (modalMeterNorm && String(r.meterNumber || '').trim().toUpperCase() === modalMeterNorm)
+                    )
                   : [];
-                const modalUnpaid = modalReadings.filter(
-                  r => r.status !== 'cancelled' && isOfficialBillIssued(r) && getCanonicalBillSettlement(r, r.classification || selectedConsumerModal.consumerType).hasOutstandingBalance
-                );
                 const computedOutstanding = isIssued
-                  ? computeAccountOutstandingBalance(modalReadings, selectedConsumerModal.accountNumber, selectedConsumerModal.consumerType)
+                  ? getLiveConsumerBalance(selectedConsumerModal)
                   : 0;
+                const modalNormStatus = normalizeConsumerStatus(
+                  selectedConsumerModal.status,
+                  Boolean(selectedConsumerModal.isDisconnected)
+                );
+                const modalExtActive = isConsumerExtensionActive(selectedConsumerModal);
 
                 return (
                 <div className="space-y-4">
@@ -13287,7 +13484,7 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                     <div>
                       <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider block">Identifiers Status</span>
                       <span className="font-extrabold text-white text-xs flex items-center space-x-1 mt-1.5">
-                        {selectedConsumerModal.accountNumber ? (
+                        {isIssued ? (
                           <span className="text-emerald-300 font-black flex items-center bg-emerald-950/80 px-2.5 py-1 rounded border border-emerald-600/50">
                             <CheckCircle className="h-3.5 w-3.5 text-emerald-400 mr-1.5 inline shrink-0" /> Issued (#{selectedConsumerModal.accountNumber})
                           </span>
@@ -13299,15 +13496,41 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
 
                     <div>
                       <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider block">Account Status</span>
-                      <span className={`mt-1.5 inline-block font-black text-xs uppercase px-3 py-1 rounded border ${
-                        selectedConsumerModal.status === 'blocked'
-                          ? 'bg-rose-950/80 text-rose-300 border-rose-600/50'
-                          : selectedConsumerModal.status === 'active'
-                          ? 'bg-emerald-950/80 text-emerald-300 border-emerald-600/50'
-                          : 'bg-amber-950/80 text-amber-300 border-amber-600/50'
-                      }`}>
-                        {selectedConsumerModal.status}
-                      </span>
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                        <span className={`inline-block font-black text-xs uppercase px-3 py-1 rounded border ${
+                          modalNormStatus === 'Disconnection Notice'
+                            ? 'bg-rose-700 text-white border-rose-500'
+                            : modalNormStatus === 'disconnected'
+                            ? 'bg-slate-950 text-rose-300 border-rose-600/70'
+                            : modalNormStatus === 'blocked'
+                            ? 'bg-rose-950/80 text-rose-300 border-rose-600/50'
+                            : modalNormStatus === 'active'
+                            ? 'bg-emerald-950/80 text-emerald-300 border-emerald-600/50'
+                            : 'bg-amber-950/80 text-amber-300 border-amber-600/50'
+                        }`}>
+                          {modalNormStatus}
+                        </span>
+                        {modalExtActive && (
+                          <span className="inline-block font-bold text-[10px] px-2 py-0.5 rounded bg-emerald-950/80 text-emerald-300 border border-emerald-600/50">
+                            Ext. until {selectedConsumerModal.extensionGrantedUntil}
+                          </span>
+                        )}
+                        {!modalExtActive && selectedConsumerModal.extensionStatus === 'pending' && (
+                          <span className="inline-block font-bold text-[10px] px-2 py-0.5 rounded bg-amber-950/80 text-amber-300 border border-amber-600/50">
+                            Ext. Requested ({selectedConsumerModal.extensionDays || 5}d)
+                          </span>
+                        )}
+                      </div>
+                      {modalNormStatus === 'disconnected' && selectedConsumerModal.disconnectedAt && (
+                        <span className="text-[10px] text-rose-300/90 font-mono block mt-1">
+                          Cut on {new Date(selectedConsumerModal.disconnectedAt).toLocaleDateString('en-US')}
+                        </span>
+                      )}
+                      {modalNormStatus === 'Disconnection Notice' && selectedConsumerModal.disconnectionCutoffDate && !modalExtActive && (
+                        <span className="text-[10px] text-rose-300/90 font-mono block mt-1">
+                          Cutoff: {selectedConsumerModal.disconnectionCutoffDate}
+                        </span>
+                      )}
                     </div>
 
                     <div>
@@ -13821,6 +14044,23 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
           setDisconnectModalConsumer(c);
           setDisconnectModalReason('Unpaid water bills exceeding 2 months');
         }}
+        onReconnectAccount={(c) => {
+          const res = reconnectAccount(c.accountNumber, currentUser.name);
+          if (res.success && res.updatedConsumer) {
+            setConsumers(prev =>
+              prev.map(item =>
+                String(item.accountNumber || '').replace(/^#/, '').trim().toUpperCase() ===
+                String(res.updatedConsumer!.accountNumber || '').replace(/^#/, '').trim().toUpperCase()
+                  ? res.updatedConsumer!
+                  : item
+              )
+            );
+            setMeters(mockDb.getMeters());
+            toast.success('Account Reconnected', res.message);
+          } else {
+            toast.error('Reconnection Error', res.message);
+          }
+        }}
         onAssumeAccount={(c) => {
           setIsDisconnectionSummaryOpen(false);
           setAssumeModalConsumer(c);
@@ -13857,7 +14097,7 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                   { label: 'Consumer Name', value: extensionModalConsumer.name },
                   {
                     label: 'Overdue Balance',
-                    value: `₱${(extensionModalConsumer.outstandingBalance || 0).toFixed(2)}`,
+                    value: `₱${getLiveConsumerBalance(extensionModalConsumer).toFixed(2)}`,
                     tone: 'danger',
                     mono: true,
                   },
@@ -13919,7 +14159,14 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                     currentUser.name
                   );
                   if (res.success && res.updatedConsumer) {
-                    setConsumers(prev => prev.map(c => c.accountNumber === res.updatedConsumer!.accountNumber ? res.updatedConsumer! : c));
+                    setConsumers(prev =>
+                      prev.map(c =>
+                        String(c.accountNumber || '').replace(/^#/, '').trim().toUpperCase() ===
+                        String(res.updatedConsumer!.accountNumber || '').replace(/^#/, '').trim().toUpperCase()
+                          ? res.updatedConsumer!
+                          : c
+                      )
+                    );
                     toast.success('Extension Granted', res.message);
                   } else {
                     toast.error('Extension Error', res.message);
@@ -13960,7 +14207,7 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                   { label: 'Meter Number', value: disconnectModalConsumer.meterNumber, mono: true },
                   {
                     label: 'Delinquent Balance',
-                    value: `₱${(disconnectModalConsumer.outstandingBalance || 0).toFixed(2)}`,
+                    value: `₱${getLiveConsumerBalance(disconnectModalConsumer).toFixed(2)}`,
                     tone: 'danger',
                     mono: true,
                   },
@@ -13986,7 +14233,15 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                     disconnectModalReason
                   );
                   if (res.success && res.updatedConsumer) {
-                    setConsumers(prev => prev.map(c => c.accountNumber === res.updatedConsumer!.accountNumber ? res.updatedConsumer! : c));
+                    setConsumers(prev =>
+                      prev.map(c =>
+                        String(c.accountNumber || '').replace(/^#/, '').trim().toUpperCase() ===
+                        String(res.updatedConsumer!.accountNumber || '').replace(/^#/, '').trim().toUpperCase()
+                          ? res.updatedConsumer!
+                          : c
+                      )
+                    );
+                    setMeters(mockDb.getMeters());
                     toast.success('Account Disconnected', res.message);
                   } else {
                     toast.error('Disconnection Error', res.message);

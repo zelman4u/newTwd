@@ -52,6 +52,7 @@ export interface Consumer {
   accountValidationStatus?: 'pending_installation' | 'awaiting_validation' | 'validated';
   disconnectionNoticeDate?: string;
   disconnectionCutoffDate?: string;
+  manualDisconnectionNotice?: boolean;
   isDisconnected?: boolean;
   disconnectedAt?: string;
   disconnectionReason?: string;
