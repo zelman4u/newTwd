@@ -13,6 +13,8 @@
 import React, { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
+import { motion } from 'motion/react';
+import { PORTAL_EASE } from './PortalMotion';
 
 export type ModalSize = 'xs' | 'sm' | 'md' | 'lg' | 'xl' | '2xl' | 'full';
 export type ModalTone = 'neutral' | 'info' | 'success' | 'warning' | 'danger';
@@ -108,12 +110,15 @@ const ModalRoot: React.FC<ModalProps> = ({
   if (!isOpen) return null;
 
   const content = (
-    <div
+    <motion.div
       id={id}
       role="dialog"
       aria-modal="true"
       aria-label={ariaLabel}
       aria-labelledby={ariaLabelledBy}
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      transition={{ duration: 0.18, ease: 'easeOut' }}
       onClick={(e) => {
         if (closeOnBackdrop && onClose && e.target === e.currentTarget) {
           onClose();
@@ -121,10 +126,13 @@ const ModalRoot: React.FC<ModalProps> = ({
       }}
       className={
         backdropClassName ||
-        `fixed inset-0 ${zIndexClass} bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-2.5 sm:p-4 animate-fade-in`
+        `fixed inset-0 ${zIndexClass} bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4`
       }
     >
-      <div
+      <motion.div
+        initial={{ opacity: 0, scale: 0.96, y: 12 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        transition={{ duration: 0.22, ease: PORTAL_EASE }}
         className={
           dialogClassName ||
           `w-full ${MODAL_SIZE_CLASSES[size]} ${maxHeightClass} h-auto flex flex-col overflow-hidden rounded-xl bg-slate-900 border border-slate-800 shadow-2xl text-slate-100 ${className}`
@@ -132,8 +140,8 @@ const ModalRoot: React.FC<ModalProps> = ({
         onClick={(e) => e.stopPropagation()}
       >
         {children}
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   );
 
   if (portal && typeof document !== 'undefined') {

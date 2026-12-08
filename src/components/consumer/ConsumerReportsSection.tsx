@@ -36,6 +36,7 @@ import { apiClient } from '../../services/apiClient';
 import { sendRealtimeMessage } from '../../services/realtimeSocket';
 import { useToast } from '../../context/ToastContext';
 import { SmartSearchBar } from '../common/SmartSearchBar';
+import { ActiveNavIndicator } from '../ui/PortalMotion';
 import { smartMatch } from '../../utils/smartSearch';
 import { formatMeterStatusLabel, formatMeterStatusUpdateDate, normalizeMeterStatus } from '../../utils/meterStatusNotification';
 import { Modal, ModalHeader, NotificationModalHeader, ModalBody, ModalFooter, ModalButton, ModalTone } from '../ui/Modal';
@@ -478,47 +479,32 @@ export function ConsumerReportsSection({
             />
 
             <div className="flex items-center justify-between gap-3 flex-wrap">
-              <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none p-1 bg-slate-950 rounded-xl border border-slate-800">
-                <button
-                  onClick={() => setActiveFilter('all')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-                    activeFilter === 'all'
-                      ? 'bg-blue-600 text-white shadow-xs'
-                      : 'text-slate-300 hover:text-white hover:bg-slate-800'
-                  }`}
-                >
-                  All ({ownedReports.length})
-                </button>
-                <button
-                  onClick={() => setActiveFilter('pending')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-                    activeFilter === 'pending'
-                      ? 'bg-amber-600 text-white shadow-xs'
-                      : 'text-slate-300 hover:text-white hover:bg-slate-800'
-                  }`}
-                >
-                  Pending
-                </button>
-                <button
-                  onClick={() => setActiveFilter('in_progress')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-                    activeFilter === 'in_progress'
-                      ? 'bg-blue-600 text-white shadow-xs'
-                      : 'text-slate-300 hover:text-white hover:bg-slate-800'
-                  }`}
-                >
-                  In Progress
-                </button>
-                <button
-                  onClick={() => setActiveFilter('resolved')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-                    activeFilter === 'resolved'
-                      ? 'bg-emerald-600 text-white shadow-xs'
-                      : 'text-slate-300 hover:text-white hover:bg-slate-800'
-                  }`}
-                >
-                  Resolved
-                </button>
+              <div className="flex items-center gap-1 overflow-x-auto scrollbar-none p-1 bg-slate-950 rounded-xl border border-slate-800">
+                {[
+                  { key: 'all' as const, label: `All (${ownedReports.length})`, activeClass: 'bg-blue-600' },
+                  { key: 'pending' as const, label: 'Pending', activeClass: 'bg-amber-600' },
+                  { key: 'in_progress' as const, label: 'In Progress', activeClass: 'bg-blue-600' },
+                  { key: 'resolved' as const, label: 'Resolved', activeClass: 'bg-emerald-600' },
+                ].map((f) => (
+                  <button
+                    key={f.key}
+                    type="button"
+                    onClick={() => setActiveFilter(f.key)}
+                    className={`relative px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                      activeFilter === f.key
+                        ? 'text-white'
+                        : 'text-slate-300 hover:text-white hover:bg-slate-800'
+                    }`}
+                  >
+                    {activeFilter === f.key && (
+                      <ActiveNavIndicator
+                        layoutId="consumer-reports-filter-pill"
+                        className={`absolute inset-0 rounded-lg shadow-xs ${f.activeClass}`}
+                      />
+                    )}
+                    <span className="relative z-10">{f.label}</span>
+                  </button>
+                ))}
               </div>
 
               <span className="text-xs text-slate-400 font-mono tabular-nums font-medium hidden sm:inline">

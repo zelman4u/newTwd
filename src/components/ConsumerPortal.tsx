@@ -95,6 +95,14 @@ import {
   ModalTone,
 } from './ui/Modal';
 import {
+  PortalMotionProvider,
+  ModuleStage,
+  SubViewStage,
+  AnimatedHeaderTitle,
+  ActiveNavIndicator,
+} from './ui/PortalMotion';
+import { AnimatePresence, motion } from 'motion/react';
+import {
   NotificationBellButton,
   NotificationDropdownShell,
   NotificationItemCard,
@@ -336,37 +344,35 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
     mainScrollRef.current?.scrollTo({ top: 0, behavior: smooth ? 'smooth' : 'auto' });
   };
 
-  // Tab switching with data readiness indicator featuring official water district logo
+  // Instant, zero-latency tab switching paired with smooth compositor ModuleStage animations
   const handleConsumerTabChange = (tab: typeof activeTab) => {
     if (tab === 'installation') {
-      setIsTabLoading(true);
       setActiveTab('usage');
       setUsageSubTab('installation');
       if (mobileSidebarOpen) setMobileSidebarOpen(false);
-      scrollMainToTop();
-      setTimeout(() => {
-        setIsTabLoading(false);
-      }, 350);
+      scrollMainToTop(true);
       return;
     }
-    setIsTabLoading(true);
     setActiveTab(tab);
     if (mobileSidebarOpen) setMobileSidebarOpen(false);
-    scrollMainToTop();
-    setTimeout(() => {
-      setIsTabLoading(false);
-    }, 350);
+    scrollMainToTop(true);
   };
 
   const handleUsageSubTabChange = (sub: 'consumption' | 'installation') => {
-    setIsTabLoading(true);
     setUsageSubTab(sub);
     if (activeTab === 'installation') setActiveTab('usage');
-    scrollMainToTop();
-    setTimeout(() => {
-      setIsTabLoading(false);
-    }, 320);
+    scrollMainToTop(true);
   };
+
+  // Close mobile sidebar drawer cleanly on Escape key
+  useEffect(() => {
+    if (!mobileSidebarOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileSidebarOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileSidebarOpen]);
 
   const getConsumerTabLoadingMessage = (tab: typeof activeTab) => {
     switch (tab) {
@@ -4091,19 +4097,27 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
   }
 
   return (
+    <PortalMotionProvider>
     <div className="flex h-dvh w-full max-w-full bg-slate-950 text-slate-100 overflow-hidden font-sans" id="consumer-portal-container">
       
-      {/* Mobile Backdrop */}
-      {mobileSidebarOpen && (
-        <div 
-          className="fixed inset-0 bg-black/70 z-40 lg:hidden backdrop-blur-xs transition-opacity"
-          onClick={() => setMobileSidebarOpen(false)}
-        />
-      )}
+      {/* Mobile Backdrop (Smooth Fade) */}
+      <AnimatePresence>
+        {mobileSidebarOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2, ease: 'easeOut' }}
+            className="fixed inset-0 bg-slate-950/75 z-40 lg:hidden backdrop-blur-xs"
+            onClick={() => setMobileSidebarOpen(false)}
+            aria-hidden="true"
+          />
+        )}
+      </AnimatePresence>
 
-      {/* SIDEBAR NAVIGATION - ALWAYS VISIBLE ON DESKTOP & SLIDE-OUT ON MOBILE */}
+      {/* SIDEBAR NAVIGATION - ALWAYS VISIBLE ON DESKTOP & SMOOTH SLIDE-OUT ON MOBILE */}
       <aside 
-        className={`fixed lg:static inset-y-0 left-0 z-50 w-72 max-w-[85vw] bg-slate-900 text-white flex flex-col border-r border-slate-800 transition-transform duration-300 ease-in-out shrink-0 ${
+        className={`fixed lg:static inset-y-0 left-0 z-50 w-72 max-w-[85vw] bg-slate-900 text-white flex flex-col border-r border-slate-800 transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] shrink-0 shadow-2xl lg:shadow-none ${
           mobileSidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
         }`}
         id="consumer-sidebar-nav"
@@ -4213,52 +4227,60 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
 
             {/* Module 1: Dashboard */}
             <button
+              type="button"
               onClick={() => handleConsumerTabChange('dashboard')}
-              className={`w-full flex items-center justify-between px-3.5 py-3 rounded-xl text-left transition cursor-pointer group ${
+              className={`relative w-full flex items-center justify-between px-3.5 py-3 rounded-xl text-left transition-colors cursor-pointer group ${
                 activeTab === 'dashboard'
-                  ? 'bg-blue-600 text-white font-bold shadow-md shadow-blue-600/30'
+                  ? 'text-white font-bold'
                   : 'text-slate-300 hover:text-white hover:bg-slate-800/60'
               }`}
               id="sidebar-mod-dashboard"
             >
-              <div className="flex items-center space-x-3 min-w-0">
-                <div className={`p-1.5 rounded-lg ${activeTab === 'dashboard' ? 'bg-white/20' : 'bg-slate-800 text-blue-400 group-hover:text-blue-300'}`}>
+              {activeTab === 'dashboard' && (
+                <ActiveNavIndicator layoutId="consumer-sidebar-pill" className="absolute inset-0 rounded-xl bg-blue-600 shadow-md shadow-blue-600/30" />
+              )}
+              <div className="relative z-10 flex items-center space-x-3 min-w-0">
+                <div className={`p-1.5 rounded-lg transition-transform duration-200 group-hover:scale-105 ${activeTab === 'dashboard' ? 'bg-white/20 text-white' : 'bg-slate-800 text-blue-400 group-hover:text-blue-300'}`}>
                   <Activity className="h-4 w-4" />
                 </div>
                 <div className="truncate">
                   <div className="text-xs font-bold leading-tight">Dashboard</div>
                   <div className={`text-[10px] truncate ${activeTab === 'dashboard' ? 'text-blue-100' : 'text-slate-400'}`}>
-                    Overview & real-time stats
+                    Overview &amp; real-time stats
                   </div>
                 </div>
               </div>
-              <ChevronRight className={`h-3.5 w-3.5 shrink-0 transition-transform ${activeTab === 'dashboard' ? 'rotate-90 text-white' : 'text-slate-600 group-hover:text-slate-400'}`} />
+              <ChevronRight className={`relative z-10 h-3.5 w-3.5 shrink-0 transition-transform duration-200 ${activeTab === 'dashboard' ? 'rotate-90 text-white' : 'text-slate-600 group-hover:text-slate-400 group-hover:translate-x-0.5'}`} />
             </button>
 
             {/* Module 2: My Bills */}
             <button
+              type="button"
               onClick={() => handleConsumerTabChange('bills')}
-              className={`w-full flex items-center justify-between px-3.5 py-3 rounded-xl text-left transition cursor-pointer group ${
+              className={`relative w-full flex items-center justify-between px-3.5 py-3 rounded-xl text-left transition-colors cursor-pointer group ${
                 activeTab === 'bills'
-                  ? 'bg-blue-600 text-white font-bold shadow-md shadow-blue-600/30'
+                  ? 'text-white font-bold'
                   : 'text-slate-300 hover:text-white hover:bg-slate-800/60'
               }`}
               id="sidebar-mod-bills"
             >
-              <div className="flex items-center space-x-3 min-w-0">
-                <div className={`p-1.5 rounded-lg ${activeTab === 'bills' ? 'bg-white/20' : 'bg-slate-800 text-emerald-400 group-hover:text-emerald-300'}`}>
+              {activeTab === 'bills' && (
+                <ActiveNavIndicator layoutId="consumer-sidebar-pill" className="absolute inset-0 rounded-xl bg-blue-600 shadow-md shadow-blue-600/30" />
+              )}
+              <div className="relative z-10 flex items-center space-x-3 min-w-0">
+                <div className={`p-1.5 rounded-lg transition-transform duration-200 group-hover:scale-105 ${activeTab === 'bills' ? 'bg-white/20 text-white' : 'bg-slate-800 text-emerald-400 group-hover:text-emerald-300'}`}>
                   <CreditCard className="h-4 w-4" />
                 </div>
                 <div className="truncate">
                   <div className="text-xs font-bold leading-tight">My Bills</div>
                   <div className={`text-[10px] truncate ${activeTab === 'bills' ? 'text-blue-100' : 'text-slate-400'}`}>
-                    Billing ledger & pay online
+                    Billing ledger &amp; pay online
                   </div>
                 </div>
               </div>
               {!isAccountPending && unpaidBills.length > 0 ? (
                 <span
-                  className={`px-2 py-0.5 text-[10px] font-black rounded-full shadow-xs whitespace-nowrap shrink-0 tabular-nums ${
+                  className={`relative z-10 px-2 py-0.5 text-[10px] font-black rounded-full shadow-xs whitespace-nowrap shrink-0 tabular-nums ${
                     unpaidFullBills.length > 0 && partialBills.length === 0
                       ? 'bg-rose-500 text-white'
                       : 'bg-amber-500 text-slate-950'
@@ -4278,116 +4300,132 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
                     : `${unpaidBills.length} due`}
                 </span>
               ) : (
-                <ChevronRight className={`h-3.5 w-3.5 shrink-0 ${activeTab === 'bills' ? 'rotate-90 text-white' : 'text-slate-600 group-hover:text-slate-400'}`} />
+                <ChevronRight className={`relative z-10 h-3.5 w-3.5 shrink-0 transition-transform duration-200 ${activeTab === 'bills' ? 'rotate-90 text-white' : 'text-slate-600 group-hover:text-slate-400 group-hover:translate-x-0.5'}`} />
               )}
             </button>
 
             {/* Module 3: My Usage */}
             <button
+              type="button"
               onClick={() => handleConsumerTabChange('usage')}
-              className={`w-full flex items-center justify-between px-3.5 py-3 rounded-xl text-left transition cursor-pointer group ${
-                activeTab === 'usage'
-                  ? 'bg-blue-600 text-white font-bold shadow-md shadow-blue-600/30'
+              className={`relative w-full flex items-center justify-between px-3.5 py-3 rounded-xl text-left transition-colors cursor-pointer group ${
+                activeTab === 'usage' || activeTab === 'installation'
+                  ? 'text-white font-bold'
                   : 'text-slate-300 hover:text-white hover:bg-slate-800/60'
               }`}
               id="sidebar-mod-usage"
             >
-              <div className="flex items-center space-x-3 min-w-0">
-                <div className={`p-1.5 rounded-lg ${activeTab === 'usage' ? 'bg-white/20' : 'bg-slate-800 text-sky-400 group-hover:text-sky-300'}`}>
+              {(activeTab === 'usage' || activeTab === 'installation') && (
+                <ActiveNavIndicator layoutId="consumer-sidebar-pill" className="absolute inset-0 rounded-xl bg-blue-600 shadow-md shadow-blue-600/30" />
+              )}
+              <div className="relative z-10 flex items-center space-x-3 min-w-0">
+                <div className={`p-1.5 rounded-lg transition-transform duration-200 group-hover:scale-105 ${activeTab === 'usage' || activeTab === 'installation' ? 'bg-white/20 text-white' : 'bg-slate-800 text-sky-400 group-hover:text-sky-300'}`}>
                   <BarChart3 className="h-4 w-4" />
                 </div>
                 <div className="truncate">
                   <div className="text-xs font-bold leading-tight">My Usage</div>
-                  <div className={`text-[10px] truncate ${activeTab === 'usage' ? 'text-blue-100' : 'text-slate-400'}`}>
-                    Meter reading history & trends
+                  <div className={`text-[10px] truncate ${activeTab === 'usage' || activeTab === 'installation' ? 'text-blue-100' : 'text-slate-400'}`}>
+                    Meter reading history &amp; trends
                   </div>
                 </div>
               </div>
-              <ChevronRight className={`h-3.5 w-3.5 shrink-0 ${activeTab === 'usage' ? 'rotate-90 text-white' : 'text-slate-600 group-hover:text-slate-400'}`} />
+              <ChevronRight className={`relative z-10 h-3.5 w-3.5 shrink-0 transition-transform duration-200 ${activeTab === 'usage' || activeTab === 'installation' ? 'rotate-90 text-white' : 'text-slate-600 group-hover:text-slate-400 group-hover:translate-x-0.5'}`} />
             </button>
 
             {/* Module: Reports & Concerns */}
             <button
+              type="button"
               onClick={() => handleConsumerTabChange('reports')}
-              className={`w-full flex items-center justify-between px-3.5 py-3 rounded-xl text-left transition cursor-pointer group ${
+              className={`relative w-full flex items-center justify-between px-3.5 py-3 rounded-xl text-left transition-colors cursor-pointer group ${
                 activeTab === 'reports'
-                  ? 'bg-blue-600 text-white font-bold shadow-md shadow-blue-600/30'
+                  ? 'text-white font-bold'
                   : 'text-slate-300 hover:text-white hover:bg-slate-800/60'
               }`}
               id="sidebar-mod-reports"
             >
-              <div className="flex items-center space-x-3 min-w-0">
-                <div className={`p-1.5 rounded-lg ${activeTab === 'reports' ? 'bg-white/20' : 'bg-slate-800 text-teal-400 group-hover:text-teal-300'}`}>
+              {activeTab === 'reports' && (
+                <ActiveNavIndicator layoutId="consumer-sidebar-pill" className="absolute inset-0 rounded-xl bg-blue-600 shadow-md shadow-blue-600/30" />
+              )}
+              <div className="relative z-10 flex items-center space-x-3 min-w-0">
+                <div className={`p-1.5 rounded-lg transition-transform duration-200 group-hover:scale-105 ${activeTab === 'reports' ? 'bg-white/20 text-white' : 'bg-slate-800 text-teal-400 group-hover:text-teal-300'}`}>
                   <MessageSquare className="h-4 w-4" />
                 </div>
                 <div className="truncate">
-                  <div className="text-xs font-bold leading-tight">Reports & Inquiries</div>
+                  <div className="text-xs font-bold leading-tight">Reports &amp; Inquiries</div>
                   <div className={`text-[10px] truncate ${activeTab === 'reports' ? 'text-blue-100' : 'text-slate-400'}`}>
-                    Leaks, pressure & admin replies
+                    Leaks, pressure &amp; admin replies
                   </div>
                 </div>
               </div>
               {unreadReportsCount > 0 ? (
-                <span className="px-2 py-0.5 bg-amber-400 text-slate-950 text-[10px] font-black rounded-full shadow-xs whitespace-nowrap shrink-0 tabular-nums">
+                <span className="relative z-10 px-2 py-0.5 bg-amber-400 text-slate-950 text-[10px] font-black rounded-full shadow-xs whitespace-nowrap shrink-0 tabular-nums">
                   {unreadReportsCount} new
                 </span>
               ) : (
-                <ChevronRight className={`h-3.5 w-3.5 shrink-0 ${activeTab === 'reports' ? 'rotate-90 text-white' : 'text-slate-600 group-hover:text-slate-400'}`} />
+                <ChevronRight className={`relative z-10 h-3.5 w-3.5 shrink-0 transition-transform duration-200 ${activeTab === 'reports' ? 'rotate-90 text-white' : 'text-slate-600 group-hover:text-slate-400 group-hover:translate-x-0.5'}`} />
               )}
             </button>
 
             {/* Module 4: Notifications */}
             <button
+              type="button"
               onClick={() => handleConsumerTabChange('notifications')}
-              className={`w-full flex items-center justify-between px-3.5 py-3 rounded-xl text-left transition cursor-pointer group ${
+              className={`relative w-full flex items-center justify-between px-3.5 py-3 rounded-xl text-left transition-colors cursor-pointer group ${
                 activeTab === 'notifications'
-                  ? 'bg-blue-600 text-white font-bold shadow-md shadow-blue-600/30'
+                  ? 'text-white font-bold'
                   : 'text-slate-300 hover:text-white hover:bg-slate-800/60'
               }`}
               id="sidebar-mod-notifications"
             >
-              <div className="flex items-center space-x-3 min-w-0">
-                <div className={`p-1.5 rounded-lg ${activeTab === 'notifications' ? 'bg-white/20' : 'bg-slate-800 text-amber-400 group-hover:text-amber-300'}`}>
+              {activeTab === 'notifications' && (
+                <ActiveNavIndicator layoutId="consumer-sidebar-pill" className="absolute inset-0 rounded-xl bg-blue-600 shadow-md shadow-blue-600/30" />
+              )}
+              <div className="relative z-10 flex items-center space-x-3 min-w-0">
+                <div className={`p-1.5 rounded-lg transition-transform duration-200 group-hover:scale-105 ${activeTab === 'notifications' ? 'bg-white/20 text-white' : 'bg-slate-800 text-amber-400 group-hover:text-amber-300'}`}>
                   <Bell className="h-4 w-4" />
                 </div>
                 <div className="truncate">
                   <div className="text-xs font-bold leading-tight">Notifications</div>
                   <div className={`text-[10px] truncate ${activeTab === 'notifications' ? 'text-blue-100' : 'text-slate-400'}`}>
-                    Receipts & district alerts
+                    Receipts &amp; district alerts
                   </div>
                 </div>
               </div>
               {unreadNotifCount > 0 ? (
-                <span className="px-2 py-0.5 bg-blue-500 text-white text-[10px] font-black rounded-full whitespace-nowrap shrink-0 tabular-nums">
+                <span className="relative z-10 px-2 py-0.5 bg-blue-500 text-white text-[10px] font-black rounded-full whitespace-nowrap shrink-0 tabular-nums">
                   {unreadNotifCount}
                 </span>
               ) : (
-                <ChevronRight className={`h-3.5 w-3.5 shrink-0 ${activeTab === 'notifications' ? 'rotate-90 text-white' : 'text-slate-600 group-hover:text-slate-400'}`} />
+                <ChevronRight className={`relative z-10 h-3.5 w-3.5 shrink-0 transition-transform duration-200 ${activeTab === 'notifications' ? 'rotate-90 text-white' : 'text-slate-600 group-hover:text-slate-400 group-hover:translate-x-0.5'}`} />
               )}
             </button>
 
             {/* Module 5: My Profile */}
             <button
+              type="button"
               onClick={() => handleConsumerTabChange('profile')}
-              className={`w-full flex items-center justify-between px-3.5 py-3 rounded-xl text-left transition cursor-pointer group ${
+              className={`relative w-full flex items-center justify-between px-3.5 py-3 rounded-xl text-left transition-colors cursor-pointer group ${
                 activeTab === 'profile'
-                  ? 'bg-blue-600 text-white font-bold shadow-md shadow-blue-600/30'
+                  ? 'text-white font-bold'
                   : 'text-slate-300 hover:text-white hover:bg-slate-800/60'
               }`}
               id="sidebar-mod-profile"
             >
-              <div className="flex items-center space-x-3 min-w-0">
-                <div className={`p-1.5 rounded-lg ${activeTab === 'profile' ? 'bg-white/20' : 'bg-slate-800 text-purple-400 group-hover:text-purple-300'}`}>
+              {activeTab === 'profile' && (
+                <ActiveNavIndicator layoutId="consumer-sidebar-pill" className="absolute inset-0 rounded-xl bg-blue-600 shadow-md shadow-blue-600/30" />
+              )}
+              <div className="relative z-10 flex items-center space-x-3 min-w-0">
+                <div className={`p-1.5 rounded-lg transition-transform duration-200 group-hover:scale-105 ${activeTab === 'profile' ? 'bg-white/20 text-white' : 'bg-slate-800 text-purple-400 group-hover:text-purple-300'}`}>
                   <User className="h-4 w-4" />
                 </div>
                 <div className="truncate">
                   <div className="text-xs font-bold leading-tight">My Profile</div>
                   <div className={`text-[10px] truncate ${activeTab === 'profile' ? 'text-blue-100' : 'text-slate-400'}`}>
-                    Contact details & security
+                    Contact details &amp; security
                   </div>
                 </div>
               </div>
-              <ChevronRight className={`h-3.5 w-3.5 shrink-0 ${activeTab === 'profile' ? 'rotate-90 text-white' : 'text-slate-600 group-hover:text-slate-400'}`} />
+              <ChevronRight className={`relative z-10 h-3.5 w-3.5 shrink-0 transition-transform duration-200 ${activeTab === 'profile' ? 'rotate-90 text-white' : 'text-slate-600 group-hover:text-slate-400 group-hover:translate-x-0.5'}`} />
             </button>
           </div>
 
@@ -4430,15 +4468,16 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
         
         {/* Top Header Bar */}
         <header className="sticky top-0 bg-slate-900/95 backdrop-blur-md border-b border-slate-800 z-30 shadow-md px-3 sm:px-6 lg:px-8 py-3 flex items-center justify-between gap-2 shrink-0">
-          <div className="flex items-center space-x-3 sm:space-x-3.5 min-w-0">
+          <div className="flex items-center space-x-2.5 sm:space-x-3.5 min-w-0">
             <button
+              type="button"
               onClick={() => setMobileSidebarOpen(true)}
-              className="lg:hidden p-2 rounded-xl text-slate-300 hover:text-white hover:bg-slate-800 border border-slate-700 cursor-pointer shrink-0"
+              className="lg:hidden h-10 w-10 flex items-center justify-center rounded-xl text-slate-300 hover:text-white hover:bg-slate-800 border border-slate-700 cursor-pointer shrink-0"
               aria-label="Open Sidebar Menu"
             >
               <Menu className="h-5 w-5" />
             </button>
-            <div className="min-w-0">
+            <AnimatedHeaderTitle titleKey={`${activeTab}-${usageSubTab}`} className="min-w-0">
               <div className="flex items-center space-x-2">
                 <span className="hidden sm:inline text-[10px] font-black uppercase tracking-wider text-slate-400">
                   Consumer Portal
@@ -4463,7 +4502,7 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
                 {activeTab === 'notifications' && 'Official Advisories & Receipts'}
                 {activeTab === 'profile' && 'Personal Information & Security'}
               </h2>
-            </div>
+            </AnimatedHeaderTitle>
           </div>
 
           {/* Quick Header Actions */}
@@ -5267,7 +5306,7 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
             badgeText="TAGOLOAN CONSUMER LEDGER"
           />
         ) : (
-          <>
+          <ModuleStage moduleKey={activeTab} className="w-full min-w-0 space-y-6">
             {/* ------------------------------------------------------------- */}
             {/* MODULE 1: DASHBOARD                                          */}
             {/* ------------------------------------------------------------- */}
@@ -7327,33 +7366,39 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
           <div className="space-y-6 animate-fade-in" id="consumer-tab-usage">
             {/* Top Sub-Navigation Selector for My Usage Module */}
             <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-900 border border-slate-800 p-2 sm:p-2.5 rounded-2xl shadow-lg">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => handleUsageSubTabChange('consumption')}
-                  className={`px-4 py-2.5 rounded-xl text-xs font-bold transition flex items-center space-x-2 cursor-pointer ${
+                  className={`relative px-4 py-2.5 rounded-xl text-xs font-bold transition-colors flex items-center space-x-2 cursor-pointer whitespace-nowrap ${
                     usageSubTab === 'consumption' && activeTab !== 'installation'
-                      ? 'bg-blue-600 text-white shadow-md shadow-blue-600/30'
+                      ? 'text-white'
                       : 'text-slate-300 hover:text-white hover:bg-slate-800'
                   }`}
                   id="usage-subtab-consumption-btn"
                 >
-                  <BarChart3 className="h-4 w-4" />
-                  <span>Monthly Consumption Telemetry</span>
+                  {usageSubTab === 'consumption' && activeTab !== 'installation' && (
+                    <ActiveNavIndicator layoutId="consumer-usage-subtab" className="absolute inset-0 rounded-xl bg-blue-600 shadow-md shadow-blue-600/30" />
+                  )}
+                  <BarChart3 className="relative z-10 h-4 w-4 shrink-0" />
+                  <span className="relative z-10">Monthly Consumption Telemetry</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => handleUsageSubTabChange('installation')}
-                  className={`px-4 py-2.5 rounded-xl text-xs font-bold transition flex items-center space-x-2 cursor-pointer ${
+                  className={`relative px-4 py-2.5 rounded-xl text-xs font-bold transition-colors flex items-center space-x-2 cursor-pointer whitespace-nowrap ${
                     usageSubTab === 'installation' || activeTab === 'installation'
-                      ? 'bg-blue-600 text-white shadow-md shadow-blue-600/30'
+                      ? 'text-white'
                       : 'text-slate-300 hover:text-white hover:bg-slate-800'
                   }`}
                   id="usage-subtab-installation-btn"
                 >
-                  <Wrench className="h-4 w-4 text-cyan-300" />
-                  <span>Meter Installation Schedule & Activation Tracker</span>
+                  {(usageSubTab === 'installation' || activeTab === 'installation') && (
+                    <ActiveNavIndicator layoutId="consumer-usage-subtab" className="absolute inset-0 rounded-xl bg-blue-600 shadow-md shadow-blue-600/30" />
+                  )}
+                  <Wrench className="relative z-10 h-4 w-4 text-cyan-300 shrink-0" />
+                  <span className="relative z-10">Meter Installation Schedule &amp; Activation Tracker</span>
                 </button>
               </div>
 
@@ -7362,7 +7407,7 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
                   type="button"
                   onClick={handleDirectDownloadUsagePdf}
                   disabled={isDownloadingUsagePdf}
-                  className={`px-3.5 py-2 bg-blue-600/90 hover:bg-blue-500 text-white font-bold text-xs rounded-xl flex items-center space-x-2 transition shadow-sm cursor-pointer ${
+                  className={`px-3.5 py-2 bg-blue-600/90 hover:bg-blue-500 text-white font-bold text-xs rounded-xl flex items-center space-x-2 transition shadow-sm cursor-pointer whitespace-nowrap ${
                     isDownloadingUsagePdf ? 'opacity-70 cursor-wait' : ''
                   }`}
                   id="usage-direct-download-pdf-btn"
@@ -7382,6 +7427,7 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
               )}
             </div>
 
+            <SubViewStage moduleKey={usageSubTab === 'installation' || activeTab === 'installation' ? 'installation' : 'consumption'} className="space-y-6 w-full min-w-0">
             {usageSubTab === 'installation' || activeTab === 'installation' ? (
               <ConsumerInstallationSection
                 user={currentUser}
@@ -7770,6 +7816,7 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
             })()}
               </>
             )}
+            </SubViewStage>
 
           </div>
         )}
@@ -8986,7 +9033,7 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
 
           </div>
         )}
-        </>
+        </ModuleStage>
       )}
 
       </main>
@@ -9467,7 +9514,7 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
               Active Rate Brackets · {consumerRecord?.consumerType === 'Commercial' ? 'Commercial Connections' : 'Domestic / Residential Connections'}
             </h4>
 
-            <div className="border border-slate-800 rounded-xl overflow-hidden">
+            <div className="border border-slate-800 rounded-xl overflow-x-auto">
               <table className="min-w-full text-xs text-left">
                 <thead className="bg-slate-950 text-[11px] font-semibold text-slate-400 border-b border-slate-800">
                   <tr>
@@ -10665,5 +10712,6 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
 
       </div>
     </div>
+    </PortalMotionProvider>
   );
 }

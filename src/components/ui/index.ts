@@ -5,3 +5,4 @@
 
 export * from './Modal';
 export * from './NotificationCenter';
+export * from './PortalMotion';

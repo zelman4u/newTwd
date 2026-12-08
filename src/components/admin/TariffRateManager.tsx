@@ -43,6 +43,7 @@ import {
   NoticeDetailGrid,
   ActionGuidanceBox,
 } from '../ui/Modal';
+import { ActiveNavIndicator, SubViewStage } from '../ui/PortalMotion';
 
 interface TariffRateManagerProps {
   currentUser: User;
@@ -608,17 +609,21 @@ export const TariffRateManager: React.FC<TariffRateManagerProps> = ({
                   key={tab.id}
                   type="button"
                   onClick={() => handleSelectMethod(tab.id)}
-                  className={`py-2 px-3 rounded-lg text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+                  className={`relative py-2 px-3 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                     inputMethod === tab.id
-                      ? 'bg-blue-600 text-white'
+                      ? 'text-white'
                       : 'text-slate-400 hover:text-slate-100'
                   }`}
                 >
-                  {tab.label}
+                  {inputMethod === tab.id && (
+                    <ActiveNavIndicator layoutId="tariff-mode-pill" className="absolute inset-0 rounded-lg bg-blue-600 shadow-xs" />
+                  )}
+                  <span className="relative z-10">{tab.label}</span>
                 </button>
               ))}
             </div>
 
+            <SubViewStage moduleKey={inputMethod}>
             {/* Mode 1 (Default): Full 6-Bracket LWUA Tier Table */}
             {inputMethod === 'manual' && (
               <div className="space-y-5">
@@ -984,6 +989,7 @@ export const TariffRateManager: React.FC<TariffRateManagerProps> = ({
                 </div>
               </div>
             )}
+            </SubViewStage>
           </section>
 
           {/* 03. Schedule & Consumer Notices */}

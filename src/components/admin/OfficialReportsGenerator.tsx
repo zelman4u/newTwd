@@ -32,6 +32,7 @@ import {
 } from 'lucide-react';
 import jsPDF from 'jspdf';
 import { Modal } from '../ui/Modal';
+import { SubViewStage } from '../ui/PortalMotion';
 import autoTable from 'jspdf-autotable';
 import { Consumer, MeterReading, WaterMeter, Barangay, MeterReader, User } from '../../types';
 import {
@@ -2140,8 +2141,9 @@ export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> =
         </div>
       </div>
 
-      {/* 4. ACTIVE REPORT PREVIEW HEADER */}
-      <div className="bg-slate-900 border border-slate-800 p-5 rounded-2xl flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4 shadow-md no-print">
+      {/* 4. ACTIVE REPORT PREVIEW HEADER & TABLE (Smooth Report Switch Transition) */}
+      <SubViewStage moduleKey={reportCategory} className="space-y-4 w-full min-w-0 no-print">
+      <div className="bg-slate-900 border border-slate-800 p-4 sm:p-5 rounded-2xl flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4 shadow-md">
         <div>
           <div className="flex items-center space-x-2">
             <span className="bg-blue-600 text-white text-[10px] font-black px-2.5 py-0.5 rounded-md uppercase tracking-wider">
@@ -3041,6 +3043,7 @@ export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> =
           )}
         </div>
       </div>
+      </SubViewStage>
 
       {/* =========================================================================
           6. OFFICIAL PRINTABLE DOCUMENT (PORTALED TO BODY FOR INSTANT VIEWPORT CENTER)

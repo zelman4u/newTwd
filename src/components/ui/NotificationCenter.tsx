@@ -12,6 +12,8 @@
 
 import React from 'react';
 import { Bell, ChevronRight, X } from 'lucide-react';
+import { motion } from 'motion/react';
+import { PORTAL_EASE } from './PortalMotion';
 
 export type NotificationTone = 'neutral' | 'info' | 'success' | 'warning' | 'danger' | 'indigo' | 'cyan' | 'purple';
 
@@ -100,9 +102,12 @@ export const NotificationDropdownShell: React.FC<NotificationDropdownShellProps>
   footer,
   children,
 }) => (
-  <div
+  <motion.div
     id={id}
-    className="fixed inset-x-3 top-16 sm:inset-x-auto sm:top-auto sm:absolute sm:right-0 sm:mt-2 sm:w-[430px] bg-slate-900 border border-slate-800 rounded-xl shadow-2xl z-[120] overflow-hidden text-slate-100"
+    initial={{ opacity: 0, y: -8, scale: 0.97 }}
+    animate={{ opacity: 1, y: 0, scale: 1 }}
+    transition={{ duration: 0.18, ease: PORTAL_EASE }}
+    className="fixed inset-x-3 top-16 sm:inset-x-auto sm:top-auto sm:absolute sm:right-0 sm:mt-2 sm:w-[430px] max-w-[calc(100vw-1.5rem)] bg-slate-900 border border-slate-800 rounded-xl shadow-2xl z-[120] overflow-hidden text-slate-100 origin-top-right"
   >
     {/* Unified Compact Header */}
     <div className="px-4 py-2 bg-slate-900 border-b border-slate-800 flex items-center justify-between gap-2">
@@ -156,7 +161,7 @@ export const NotificationDropdownShell: React.FC<NotificationDropdownShellProps>
         {footer}
       </div>
     )}
-  </div>
+  </motion.div>
 );
 
 export interface NotificationItemCardProps {
@@ -294,10 +299,13 @@ export const InlineNotificationBanner: React.FC<InlineNotificationBannerProps> =
   onDismiss,
   dismissAriaLabel = 'Dismiss notification',
 }) => (
-  <div
+  <motion.div
     id={id}
     role="status"
-    className={`bg-slate-900 border ${NOTIF_BANNER_BORDER[tone]} text-slate-100 rounded-xl px-4 py-2.5 sm:py-3 shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-fade-in`}
+    initial={{ opacity: 0, y: 6 }}
+    animate={{ opacity: 1, y: 0 }}
+    transition={{ duration: 0.2, ease: PORTAL_EASE }}
+    className={`bg-slate-900 border ${NOTIF_BANNER_BORDER[tone]} text-slate-100 rounded-xl px-4 py-2.5 sm:py-3 shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-3`}
   >
     <div className="flex items-start gap-2.5 min-w-0">
       <div className={`shrink-0 mt-0.5 ${NOTIF_TONE_LABEL[tone]}`}>
@@ -335,7 +343,7 @@ export const InlineNotificationBanner: React.FC<InlineNotificationBannerProps> =
         )}
       </div>
     )}
-  </div>
+  </motion.div>
 );
 
 export { NotificationModalHeader } from './Modal';

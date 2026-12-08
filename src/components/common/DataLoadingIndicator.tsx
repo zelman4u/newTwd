@@ -10,10 +10,16 @@ let crestFailedPermanently = false;
 export interface DataLoadingIndicatorProps {
   /** Primary loading title shown in the center card */
   title?: string;
+  /** Backwards-compatible alias for title */
+  message?: string;
   /** Helpful plain-language status subtitle */
   subtitle?: string;
+  /** Backwards-compatible alias for subtitle */
+  subMessage?: string;
+  /** Optional small context label above the title */
+  badgeText?: string;
   /** Optional variant controlling size & spacing */
-  variant?: 'section' | 'inline' | 'fullscreen';
+  variant?: 'section' | 'inline' | 'fullscreen' | 'card';
   /** Optional custom minimum height class for section placeholders */
   minHeightClass?: string;
   /** Optional custom icon (kept for backwards compatibility) */
@@ -23,12 +29,16 @@ export interface DataLoadingIndicatorProps {
 }
 
 export const DataLoadingIndicator: React.FC<DataLoadingIndicatorProps> = ({
-  title = 'Loading records...',
-  subtitle = 'Please wait while we retrieve the latest information.',
+  title,
+  message,
+  subtitle,
+  subMessage,
   variant = 'section',
   minHeightClass = 'min-h-[260px] sm:min-h-[300px]',
   tone = 'blue',
 }) => {
+  const resolvedTitle = title || message || 'Loading records...';
+  const resolvedSubtitle = subtitle ?? subMessage ?? 'Please wait while we retrieve the latest information.';
   const [logoSrc, setLogoSrc] = useState(resolvedCrestUrl);
   const [logoError, setLogoError] = useState(crestFailedPermanently);
 
@@ -91,9 +101,9 @@ export const DataLoadingIndicator: React.FC<DataLoadingIndicatorProps> = ({
             </div>
           </div>
           <div className="text-left min-w-0">
-            <p className="text-xs font-semibold text-slate-200 leading-tight truncate">{title}</p>
-            {subtitle && (
-              <p className="text-[11px] text-slate-400 mt-0.5 leading-tight break-words">{subtitle}</p>
+            <p className="text-xs font-semibold text-slate-200 leading-tight truncate">{resolvedTitle}</p>
+            {resolvedSubtitle && (
+              <p className="text-[11px] text-slate-400 mt-0.5 leading-tight break-words">{resolvedSubtitle}</p>
             )}
           </div>
         </div>
@@ -133,10 +143,10 @@ export const DataLoadingIndicator: React.FC<DataLoadingIndicatorProps> = ({
 
       {/* Quiet, Clear Typography */}
       <div className="space-y-1 w-full">
-        <p className="text-sm font-semibold text-slate-100 leading-snug">{title}</p>
-        {subtitle && (
+        <p className="text-sm font-semibold text-slate-100 leading-snug">{resolvedTitle}</p>
+        {resolvedSubtitle && (
           <p className="text-xs text-slate-400 leading-relaxed max-w-xs mx-auto">
-            {subtitle}
+            {resolvedSubtitle}
           </p>
         )}
       </div>
@@ -152,7 +162,7 @@ export const DataLoadingIndicator: React.FC<DataLoadingIndicatorProps> = ({
 
   if (variant === 'fullscreen') {
     return (
-      <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/95 backdrop-blur-xs p-4">
+      <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/95 backdrop-blur-xs p-4 animate-fade-in">
         {innerContent}
       </div>
     );
@@ -160,7 +170,7 @@ export const DataLoadingIndicator: React.FC<DataLoadingIndicatorProps> = ({
 
   return (
     <div
-      className={`w-full ${minHeightClass} flex items-center justify-center bg-slate-900 border border-slate-800 rounded-2xl`}
+      className={`w-full ${minHeightClass} flex items-center justify-center bg-slate-900 border border-slate-800 rounded-2xl animate-fade-in`}
     >
       {innerContent}
     </div>

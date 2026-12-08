@@ -103,6 +103,14 @@ import {
   ModalButton,
 } from './ui/Modal';
 import {
+  PortalMotionProvider,
+  ModuleStage,
+  SubViewStage,
+  AnimatedHeaderTitle,
+  ResponsiveMobileDrawer,
+  ActiveNavIndicator,
+} from './ui/PortalMotion';
+import {
   NotificationBellButton,
   NotificationDropdownShell,
   NotificationItemCard,
@@ -377,42 +385,26 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
   const [isSubTabLoading, setIsSubTabLoading] = useState(false);
   const [isAdminBaymaxChatOpen, setIsAdminBaymaxChatOpen] = useState(false);
 
-  // Tab switching handler with data loading transition featuring official water district logo
+  // Instant, zero-latency tab switching paired with smooth compositor ModuleStage animations
   const handleTabChange = (tab: typeof activeTab) => {
     if (tab === 'reports') {
-      setIsTabLoading(true);
       setActiveTab('announcements');
       setAnnouncementsSubTab('customer_service');
       if (isMobileSidebarOpen) setIsMobileSidebarOpen(false);
-      mainScrollRef.current?.scrollTo({ top: 0, behavior: 'auto' });
-      setTimeout(() => {
-        setIsTabLoading(false);
-      }, 350);
+      mainScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
-    setIsTabLoading(true);
     setActiveTab(tab);
     if (isMobileSidebarOpen) setIsMobileSidebarOpen(false);
-    mainScrollRef.current?.scrollTo({ top: 0, behavior: 'auto' });
-    setTimeout(() => {
-      setIsTabLoading(false);
-    }, 350);
+    mainScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleMetersSubTabChange = (sub: 'inventory' | 'installations') => {
-    setIsTabLoading(true);
     setMetersSubTab(sub);
-    setTimeout(() => {
-      setIsTabLoading(false);
-    }, 320);
   };
 
   const handleAnnouncementsSubTabChange = (sub: 'bulletin' | 'customer_service') => {
-    setIsTabLoading(true);
     setAnnouncementsSubTab(sub);
-    setTimeout(() => {
-      setIsTabLoading(false);
-    }, 320);
   };
 
   // Helper to describe loading state for each tab
@@ -5459,187 +5451,102 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
 
         {/* Nav links - Admin Portal Modules */}
         <nav className="p-3 space-y-1 overflow-y-auto flex-1 scrollbar-thin">
-          {/* Dashboard Module */}
-          <button
-            id="admin-nav-dashboard"
-            onClick={() => handleTabChange('dashboard')}
-            className={`w-full flex items-center space-x-3 px-3.5 py-2.5 rounded-lg text-xs font-bold uppercase tracking-wider transition text-left cursor-pointer ${
-              activeTab === 'dashboard' ? 'bg-blue-600 text-white shadow-md' : 'hover:text-white hover:bg-slate-800/50 text-slate-400'
-            }`}
-          >
-            <Activity className="h-4 w-4 shrink-0 text-blue-400" />
-            <span>Dashboard</span>
-          </button>
+          {(() => {
+            const navLayoutId = isMobile ? 'admin-sidebar-pill-mobile' : 'admin-sidebar-pill-desktop';
+            const unbilledVerifiedCount = readings.filter(r => r.status === 'verified' && !isOfficialBillIssued(r)).length;
+            const navItems: Array<{
+              id: string;
+              tab: typeof activeTab;
+              label: string;
+              icon: React.ReactNode;
+              badge?: number;
+              badgeClass?: string;
+              badgeTitle?: string;
+            }> = [
+              { id: 'admin-nav-dashboard', tab: 'dashboard', label: 'Dashboard', icon: <Activity className={`h-4 w-4 shrink-0 ${activeTab === 'dashboard' ? 'text-white' : 'text-blue-400'}`} /> },
+              { id: 'admin-nav-records', tab: 'records', label: 'Records', icon: <FolderLock className={`h-4 w-4 shrink-0 ${activeTab === 'records' ? 'text-white' : 'text-amber-400'}`} /> },
+              {
+                id: 'admin-nav-consumers',
+                tab: 'consumers',
+                label: 'Consumers',
+                icon: <Users className={`h-4 w-4 shrink-0 ${activeTab === 'consumers' ? 'text-white' : 'text-emerald-400'}`} />,
+                badge: pendingConsumersCount,
+                badgeClass: 'bg-amber-500 text-slate-950 font-black text-[10px] px-2 py-0.5 rounded-full',
+                badgeTitle: `${pendingConsumersCount} newly registered consumer${pendingConsumersCount === 1 ? '' : 's'} pending review / ID issuance`,
+              },
+              {
+                id: 'admin-nav-approvals',
+                tab: 'approvals',
+                label: 'Approvals',
+                icon: <CheckCircle className={`h-4 w-4 shrink-0 ${activeTab === 'approvals' ? 'text-white' : 'text-sky-400'}`} />,
+                badge: pendingReadingsCount + flaggedAbnormalCount,
+                badgeClass: 'bg-amber-500 text-slate-950 font-black text-[10px] px-2 py-0.5 rounded-full',
+              },
+              {
+                id: 'admin-nav-bills',
+                tab: 'bills',
+                label: 'Bills',
+                icon: <FileSpreadsheet className={`h-4 w-4 shrink-0 ${activeTab === 'bills' ? 'text-white' : 'text-purple-400'}`} />,
+                badge: unbilledVerifiedCount,
+                badgeClass: 'bg-amber-500 text-slate-950 text-[10px] font-black font-mono px-1.5 py-0.5 rounded-md',
+              },
+              { id: 'admin-nav-payments', tab: 'payments', label: 'Process Payment', icon: <TrendingUp className={`h-4 w-4 shrink-0 ${activeTab === 'payments' ? 'text-white' : 'text-emerald-400'}`} /> },
+              { id: 'admin-nav-readings', tab: 'readings', label: 'Meter Readings', icon: <Droplet className={`h-4 w-4 shrink-0 ${activeTab === 'readings' ? 'text-white' : 'text-cyan-400'}`} /> },
+              {
+                id: 'admin-nav-meters',
+                tab: 'meters',
+                label: 'Water Meters',
+                icon: <SlidersHorizontal className={`h-4 w-4 shrink-0 ${activeTab === 'meters' ? 'text-white' : 'text-indigo-400'}`} />,
+                badge: pendingInstallationsCount,
+                badgeClass: 'bg-sky-500 text-slate-950 font-black font-mono tabular-nums text-[10px] px-2 py-0.5 rounded-md',
+              },
+              { id: 'admin-nav-readers', tab: 'readers', label: 'Meter Readers', icon: <UserCheck className={`h-4 w-4 shrink-0 ${activeTab === 'readers' ? 'text-white' : 'text-teal-400'}`} /> },
+              { id: 'admin-nav-barangays', tab: 'barangays', label: 'Barangays', icon: <MapPin className={`h-4 w-4 shrink-0 ${activeTab === 'barangays' ? 'text-white' : 'text-orange-400'}`} /> },
+              {
+                id: 'admin-nav-announcements',
+                tab: 'announcements',
+                label: 'Announcements & Customer Service',
+                icon: <BookOpen className={`h-4 w-4 shrink-0 ${activeTab === 'announcements' ? 'text-white' : 'text-yellow-400'}`} />,
+                badge: pendingReportsCount,
+                badgeClass: 'bg-rose-500 text-white font-black text-[10px] px-2 py-0.5 rounded-full shadow-sm',
+              },
+              { id: 'admin-nav-settings', tab: 'settings', label: 'Settings', icon: <Settings className={`h-4 w-4 shrink-0 ${activeTab === 'settings' ? 'text-white' : 'text-slate-300'}`} /> },
+            ];
 
-          {/* Records Module */}
-          <button
-            id="admin-nav-records"
-            onClick={() => handleTabChange('records')}
-            className={`w-full flex items-center space-x-3 px-3.5 py-2.5 rounded-lg text-xs font-bold uppercase tracking-wider transition text-left cursor-pointer ${
-              activeTab === 'records' ? 'bg-blue-600 text-white shadow-md' : 'hover:text-white hover:bg-slate-800/50 text-slate-400'
-            }`}
-          >
-            <FolderLock className="h-4 w-4 shrink-0 text-amber-400" />
-            <span>Records</span>
-          </button>
-
-          {/* Consumers Module */}
-          <button
-            id="admin-nav-consumers"
-            onClick={() => handleTabChange('consumers')}
-            className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-lg text-xs font-bold uppercase tracking-wider transition text-left cursor-pointer ${
-              activeTab === 'consumers' ? 'bg-blue-600 text-white shadow-md' : 'hover:text-white hover:bg-slate-800/50 text-slate-400'
-            }`}
-          >
-            <div className="flex items-center space-x-3">
-              <Users className="h-4 w-4 shrink-0 text-emerald-400" />
-              <span>Consumers</span>
-            </div>
-            {pendingConsumersCount > 0 && (
-              <span
-                className="bg-amber-500 text-slate-950 font-black text-[10px] px-2 py-0.5 rounded-full"
-                title={`${pendingConsumersCount} newly registered consumer${pendingConsumersCount === 1 ? '' : 's'} pending review / ID issuance`}
-              >
-                {pendingConsumersCount}
-              </span>
-            )}
-          </button>
-
-          {/* Approvals Module */}
-          <button
-            id="admin-nav-approvals"
-            onClick={() => handleTabChange('approvals')}
-            className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-lg text-xs font-bold uppercase tracking-wider transition text-left cursor-pointer ${
-              activeTab === 'approvals' ? 'bg-blue-600 text-white shadow-md' : 'hover:text-white hover:bg-slate-800/50 text-slate-400'
-            }`}
-          >
-            <div className="flex items-center space-x-3">
-              <CheckCircle className="h-4 w-4 shrink-0 text-sky-400" />
-              <span>Approvals</span>
-            </div>
-            {(pendingReadingsCount + flaggedAbnormalCount) > 0 && (
-              <span className="bg-amber-500 text-slate-950 font-black text-[10px] px-2 py-0.5 rounded-full">
-                {pendingReadingsCount + flaggedAbnormalCount}
-              </span>
-            )}
-          </button>
-
-          {/* Bills Module */}
-          <button
-            id="admin-nav-bills"
-            onClick={() => handleTabChange('bills')}
-            className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-lg text-xs font-bold uppercase tracking-wider transition text-left cursor-pointer ${
-              activeTab === 'bills' ? 'bg-blue-600 text-white shadow-md' : 'hover:text-white hover:bg-slate-800/50 text-slate-400'
-            }`}
-          >
-            <span className="flex items-center space-x-3">
-              <FileSpreadsheet className="h-4 w-4 shrink-0 text-purple-400" />
-              <span>Bills</span>
-            </span>
-            {readings.filter(r => r.status === 'verified' && !isOfficialBillIssued(r)).length > 0 && (
-              <span className="bg-amber-500 text-slate-950 text-[10px] font-black font-mono px-1.5 py-0.5 rounded-md">
-                {readings.filter(r => r.status === 'verified' && !isOfficialBillIssued(r)).length}
-              </span>
-            )}
-          </button>
-
-          {/* Process Payment Module */}
-          <button
-            id="admin-nav-payments"
-            onClick={() => handleTabChange('payments')}
-            className={`w-full flex items-center space-x-3 px-3.5 py-2.5 rounded-lg text-xs font-bold uppercase tracking-wider transition text-left cursor-pointer ${
-              activeTab === 'payments' ? 'bg-blue-600 text-white shadow-md' : 'hover:text-white hover:bg-slate-800/50 text-slate-400'
-            }`}
-          >
-            <TrendingUp className="h-4 w-4 shrink-0 text-emerald-400" />
-            <span>Process Payment</span>
-          </button>
-
-          {/* Meter Readings Module */}
-          <button
-            id="admin-nav-readings"
-            onClick={() => handleTabChange('readings')}
-            className={`w-full flex items-center space-x-3 px-3.5 py-2.5 rounded-lg text-xs font-bold uppercase tracking-wider transition text-left cursor-pointer ${
-              activeTab === 'readings' ? 'bg-blue-600 text-white shadow-md' : 'hover:text-white hover:bg-slate-800/50 text-slate-400'
-            }`}
-          >
-            <Droplet className="h-4 w-4 shrink-0 text-cyan-400" />
-            <span>Meter Readings</span>
-          </button>
-
-          {/* Water Meters Module */}
-          <button
-            id="admin-nav-meters"
-            onClick={() => handleTabChange('meters')}
-            className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-lg text-xs font-bold uppercase tracking-wider transition text-left cursor-pointer ${
-              activeTab === 'meters' ? 'bg-blue-600 text-white shadow-md' : 'hover:text-white hover:bg-slate-800/50 text-slate-400'
-            }`}
-          >
-            <span className="flex items-center space-x-3">
-              <SlidersHorizontal className="h-4 w-4 shrink-0 text-indigo-400" />
-              <span>Water Meters</span>
-            </span>
-            {pendingInstallationsCount > 0 && (
-              <span className="bg-sky-500 text-slate-950 font-black font-mono tabular-nums text-[10px] px-2 py-0.5 rounded-md">
-                {pendingInstallationsCount}
-              </span>
-            )}
-          </button>
-
-          {/* Meter Readers Module */}
-          <button
-            id="admin-nav-readers"
-            onClick={() => handleTabChange('readers')}
-            className={`w-full flex items-center space-x-3 px-3.5 py-2.5 rounded-lg text-xs font-bold uppercase tracking-wider transition text-left cursor-pointer ${
-              activeTab === 'readers' ? 'bg-blue-600 text-white shadow-md' : 'hover:text-white hover:bg-slate-800/50 text-slate-400'
-            }`}
-          >
-            <UserCheck className="h-4 w-4 shrink-0 text-teal-400" />
-            <span>Meter Readers</span>
-          </button>
-
-          {/* Barangays Module */}
-          <button
-            id="admin-nav-barangays"
-            onClick={() => handleTabChange('barangays')}
-            className={`w-full flex items-center space-x-3 px-3.5 py-2.5 rounded-lg text-xs font-bold uppercase tracking-wider transition text-left cursor-pointer ${
-              activeTab === 'barangays' ? 'bg-blue-600 text-white shadow-md' : 'hover:text-white hover:bg-slate-800/50 text-slate-400'
-            }`}
-          >
-            <MapPin className="h-4 w-4 shrink-0 text-orange-400" />
-            <span>Barangays</span>
-          </button>
-
-          {/* Announcements & Customer Service Module */}
-          <button
-            id="admin-nav-announcements"
-            onClick={() => handleTabChange('announcements')}
-            className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-lg text-xs font-bold uppercase tracking-wider transition text-left cursor-pointer ${
-              activeTab === 'announcements' ? 'bg-blue-600 text-white shadow-md' : 'hover:text-white hover:bg-slate-800/50 text-slate-400'
-            }`}
-          >
-            <div className="flex items-center space-x-3">
-              <BookOpen className="h-4 w-4 shrink-0 text-yellow-400" />
-              <span>Announcements & Customer Service</span>
-            </div>
-            {pendingReportsCount > 0 && (
-              <span className="bg-rose-500 text-white font-black text-[10px] px-2 py-0.5 rounded-full shadow-sm">
-                {pendingReportsCount}
-              </span>
-            )}
-          </button>
-
-          {/* Unified Settings Module (Profile, Staff & Water Tariff Rates) */}
-          <button
-            id="admin-nav-settings"
-            onClick={() => handleTabChange('settings')}
-            className={`w-full flex items-center space-x-3 px-3.5 py-2.5 rounded-lg text-xs font-bold uppercase tracking-wider transition text-left cursor-pointer ${
-              activeTab === 'settings' ? 'bg-blue-600 text-white shadow-md' : 'hover:text-white hover:bg-slate-800/50 text-slate-400'
-            }`}
-          >
-            <Settings className="h-4 w-4 shrink-0 text-slate-300" />
-            <span>Settings</span>
-          </button>
+            return navItems.map((item) => {
+              const isActive = activeTab === item.tab;
+              return (
+                <button
+                  key={item.id}
+                  id={item.id}
+                  type="button"
+                  onClick={() => handleTabChange(item.tab)}
+                  className={`relative w-full flex items-center justify-between px-3.5 py-2.5 rounded-lg text-xs font-bold uppercase tracking-wider transition-colors text-left cursor-pointer group ${
+                    isActive ? 'text-white' : 'hover:text-white hover:bg-slate-800/50 text-slate-400'
+                  }`}
+                >
+                  {isActive && (
+                    <ActiveNavIndicator
+                      layoutId={navLayoutId}
+                      className="absolute inset-0 rounded-lg bg-blue-600 shadow-md shadow-blue-600/25"
+                    />
+                  )}
+                  <span className="relative z-10 flex items-center space-x-3 min-w-0">
+                    <span className="transition-transform duration-200 group-hover:scale-105">{item.icon}</span>
+                    <span className="truncate">{item.label}</span>
+                  </span>
+                  {item.badge && item.badge > 0 ? (
+                    <span
+                      className={`relative z-10 shrink-0 ml-2 tabular-nums ${item.badgeClass}`}
+                      title={item.badgeTitle}
+                    >
+                      {item.badge}
+                    </span>
+                  ) : null}
+                </button>
+              );
+            });
+          })()}
         </nav>
       </div>
 
@@ -5658,45 +5565,44 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
   );
 
   return (
+    <PortalMotionProvider>
     <div className="min-h-dvh w-full max-w-full overflow-x-hidden bg-slate-50 flex" id="administrative-portal">
       {/* Steady Side Navigation panel on Desktop (lg+) */}
       <aside className="hidden lg:flex w-64 h-dvh sticky top-0 bg-slate-900 text-slate-400 flex-col justify-between shrink-0 border-r border-slate-800 z-30 select-none">
         {renderSidebarContent(false)}
       </aside>
 
-      {/* Collapsible Drawer Side Navigation panel on Mobile (<lg) */}
-      {isMobileSidebarOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden flex" id="admin-mobile-sidebar-drawer">
-          {/* Backdrop overlay */}
-          <div 
-            className="fixed inset-0 bg-slate-950/75 backdrop-blur-xs transition-opacity animate-fade-in"
-            onClick={() => setIsMobileSidebarOpen(false)}
-            aria-hidden="true"
-          />
-          {/* Sliding Drawer */}
-          <aside className="relative w-72 max-w-[85vw] h-full bg-slate-900 text-slate-400 flex flex-col justify-between shrink-0 border-r border-slate-800 z-10 shadow-2xl animate-fade-in select-none">
-            {renderSidebarContent(true)}
-          </aside>
-        </div>
-      )}
+      {/* Smooth Slide-Over Drawer Side Navigation panel on Mobile (<lg) */}
+      <ResponsiveMobileDrawer
+        isOpen={isMobileSidebarOpen}
+        onClose={() => setIsMobileSidebarOpen(false)}
+        id="admin-mobile-sidebar-drawer"
+        ariaLabel="Administrative navigation menu"
+      >
+        {renderSidebarContent(true)}
+      </ResponsiveMobileDrawer>
 
       {/* Main Administrative Workplace Area */}
       <main ref={mainScrollRef} className="flex-grow flex flex-col h-dvh overflow-y-auto overflow-x-hidden min-w-0">
         {/* Upper Action Bar (Sticky at Top) */}
-        <header className="sticky top-0 z-40 min-h-16 sm:h-20 py-2 sm:py-0 bg-white border-b border-slate-200/85 px-3 sm:px-6 lg:px-8 flex items-center justify-between gap-2 shadow-sm shrink-0">
-          <div className="flex items-center space-x-3 min-w-0">
+        <header className="sticky top-0 z-40 min-h-14 sm:min-h-16 lg:h-20 py-2 sm:py-0 bg-white border-b border-slate-200/85 px-3 sm:px-6 lg:px-8 flex items-center justify-between gap-2 shadow-sm shrink-0">
+          <div className="flex items-center space-x-2.5 sm:space-x-3 min-w-0">
             {/* Mobile Hamburger Menu Button */}
             <button
+              type="button"
               onClick={() => setIsMobileSidebarOpen(true)}
-              className="lg:hidden p-2 -ml-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 transition cursor-pointer shrink-0"
+              className="lg:hidden h-10 w-10 flex items-center justify-center -ml-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 transition cursor-pointer shrink-0"
               aria-label="Open navigation menu"
               id="admin-mobile-menu-toggle"
             >
               <Menu className="h-5 w-5" />
             </button>
 
-            <div className="truncate min-w-0">
-              <h2 className="text-base sm:text-lg font-black tracking-tight text-slate-900 uppercase truncate">
+            <AnimatedHeaderTitle
+              titleKey={`${activeTab}-${metersSubTab}-${announcementsSubTab}-${settingsSubTab}`}
+              className="truncate min-w-0"
+            >
+              <h2 className="text-sm sm:text-base lg:text-lg font-black tracking-tight text-slate-900 uppercase truncate">
                 {activeTab === 'dashboard' && 'Operational Dashboard'}
                 {activeTab === 'records' && 'Records Central Archive (Read-Only)'}
                 {activeTab === 'consumers' && 'Consumers Account Management'}
@@ -5726,7 +5632,7 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                 )}
               </h2>
               <p className="text-[10px] sm:text-[11px] text-slate-500 truncate">Tagoloan Water District Municipal Digitalization Desk</p>
-            </div>
+            </AnimatedHeaderTitle>
           </div>
 
           <div className="flex items-center space-x-2 sm:space-x-3 shrink-0 ml-2">
@@ -6045,7 +5951,7 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
         {/* TAB WORKSPACE MODULE CONTENT */}
         <div className="p-3 sm:p-6 lg:p-8 flex-grow w-full min-w-0">
           
-          {/* Data Loading Indicator when initial data, refresh, or tab switch is executing */}
+          {/* Data Loading Indicator when initial data or manual refresh is executing */}
           {isInitialLoading || isRefreshing || isTabLoading ? (
             <DataLoadingIndicator 
               variant="card"
@@ -6054,7 +5960,7 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
               badgeText="MUNICIPAL LEDGER SYNC"
             />
           ) : (
-            <>
+            <ModuleStage moduleKey={activeTab}>
               {/* 1. OPERATIONAL DASHBOARD */}
               {activeTab === 'dashboard' && (
             <div className="space-y-8 animate-fade-in" id="dashboard-tab">
@@ -6243,10 +6149,10 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                         key={tab.key}
                         type="button"
                         onClick={() => setRecordsTab(tab.key)}
-                        className={`relative px-3.5 py-3 text-sm font-medium transition whitespace-nowrap shrink-0 flex items-center gap-2 cursor-pointer border-b-2 -mb-px ${
+                        className={`relative px-3.5 py-3 text-sm font-medium transition-colors whitespace-nowrap shrink-0 flex items-center gap-2 cursor-pointer ${
                           isActive
-                            ? 'border-sky-400 text-white'
-                            : 'border-transparent text-slate-400 hover:text-slate-200 hover:border-slate-700'
+                            ? 'text-white'
+                            : 'text-slate-400 hover:text-slate-200'
                         }`}
                       >
                         <span>{tab.label}</span>
@@ -6257,43 +6163,51 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                         >
                           {tab.count.toLocaleString()}
                         </span>
+                        {isActive && (
+                          <ActiveNavIndicator
+                            layoutId="admin-records-underline"
+                            className="absolute bottom-0 left-0 right-0 h-0.5 bg-sky-400 rounded-full"
+                          />
+                        )}
                       </button>
                     );
                   })}
                 </div>
               </div>
 
-              {/* Reports Center Module View */}
-              {recordsTab === 'reports' && (
-                <OfficialReportsGenerator
-                  consumers={consumers}
-                  readings={readings}
-                  meters={meters}
-                  barangays={barangayList}
-                  meterReaders={readers}
-                  currentUser={currentUser}
-                />
-              )}
+              <SubViewStage moduleKey={recordsTab}>
+                {/* Reports Center Module View */}
+                {recordsTab === 'reports' && (
+                  <OfficialReportsGenerator
+                    consumers={consumers}
+                    readings={readings}
+                    meters={meters}
+                    barangays={barangayList}
+                    meterReaders={readers}
+                    currentUser={currentUser}
+                  />
+                )}
 
-              {/* Records Content Table (for other tabs) */}
-              {recordsTab !== 'reports' && (
-                <RecordsArchiveView
-                  recordsTab={recordsTab as any}
-                  setRecordsTab={setRecordsTab}
-                  consumers={consumers}
-                  meters={meters}
-                  readings={readings}
-                  auditLogs={auditLogs}
-                  searchQuery={recordsSearch}
-                  setSearchQuery={setRecordsSearch}
-                  classificationFilter={recordsClassificationFilter}
-                  setClassificationFilter={setRecordsClassificationFilter}
-                  calculateCostOf={calculateCostOf}
-                  handleVerifyReading={handleVerifyReading}
-                  handleDeleteReading={handleDeleteReading}
-                  exportToCsv={exportToCsv}
-                />
-              )}
+                {/* Records Content Table (for other tabs) */}
+                {recordsTab !== 'reports' && (
+                  <RecordsArchiveView
+                    recordsTab={recordsTab as any}
+                    setRecordsTab={setRecordsTab}
+                    consumers={consumers}
+                    meters={meters}
+                    readings={readings}
+                    auditLogs={auditLogs}
+                    searchQuery={recordsSearch}
+                    setSearchQuery={setRecordsSearch}
+                    classificationFilter={recordsClassificationFilter}
+                    setClassificationFilter={setRecordsClassificationFilter}
+                    calculateCostOf={calculateCostOf}
+                    handleVerifyReading={handleVerifyReading}
+                    handleDeleteReading={handleDeleteReading}
+                    exportToCsv={exportToCsv}
+                  />
+                )}
+              </SubViewStage>
             </div>
             );
           })()}
@@ -6438,19 +6352,22 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
               </div>
 
               {/* Segmented Sub-Tab Navigation */}
-              <div className="bg-slate-900 border border-slate-800 rounded-xl p-1.5 flex items-center justify-between gap-2">
+              <div className="bg-slate-900 border border-slate-800 rounded-xl p-1.5 flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
                 <div className="flex items-center gap-1">
                   <button
                     type="button"
                     onClick={() => setApprovalsSubTab('pending')}
-                    className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0 ${
+                    className={`relative px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0 ${
                       approvalsSubTab === 'pending'
-                        ? 'bg-blue-600 text-white shadow-xs'
+                        ? 'text-white'
                         : 'text-slate-400 hover:bg-slate-800/80 hover:text-white'
                     }`}
                   >
-                    <span>Pending Verification</span>
-                    <span className={`font-mono tabular-nums text-[11px] ${approvalsSubTab === 'pending' ? 'text-blue-100' : 'text-amber-400'}`}>
+                    {approvalsSubTab === 'pending' && (
+                      <ActiveNavIndicator layoutId="admin-approvals-subtab" className="absolute inset-0 rounded-lg bg-blue-600 shadow-xs" />
+                    )}
+                    <span className="relative z-10">Pending Verification</span>
+                    <span className={`relative z-10 font-mono tabular-nums text-[11px] ${approvalsSubTab === 'pending' ? 'text-blue-100' : 'text-amber-400'}`}>
                       {pendingApprovalsAll.length}
                     </span>
                   </button>
@@ -6458,20 +6375,24 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                   <button
                     type="button"
                     onClick={() => setApprovalsSubTab('history')}
-                    className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0 ${
+                    className={`relative px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0 ${
                       approvalsSubTab === 'history'
-                        ? 'bg-blue-600 text-white shadow-xs'
+                        ? 'text-white'
                         : 'text-slate-400 hover:bg-slate-800/80 hover:text-white'
                     }`}
                   >
-                    <span>Approval History</span>
-                    <span className="font-mono tabular-nums text-[11px] opacity-80">
+                    {approvalsSubTab === 'history' && (
+                      <ActiveNavIndicator layoutId="admin-approvals-subtab" className="absolute inset-0 rounded-lg bg-blue-600 shadow-xs" />
+                    )}
+                    <span className="relative z-10">Approval History</span>
+                    <span className="relative z-10 font-mono tabular-nums text-[11px] opacity-80">
                       {historyApprovalsCount}
                     </span>
                   </button>
                 </div>
               </div>
 
+              <SubViewStage moduleKey={approvalsSubTab}>
               {/* PENDING APPROVALS SUB-TAB */}
               {approvalsSubTab === 'pending' && (
                 <>
@@ -7764,6 +7685,7 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                   })()}
                 </div>
               )}
+              </SubViewStage>
             </div>
             );
           })()}
@@ -8733,33 +8655,40 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
             return (
               <div className="space-y-6 animate-fade-in" id="readers-tab">
                 {/* Readers & Routes Sub-Navigation */}
-                <div className="flex space-x-2 border-b border-slate-800 pb-3">
+                <div className="flex flex-wrap items-center gap-2 border-b border-slate-800 pb-3">
                   <button
                     type="button"
                     onClick={() => setReadersSubTab('officers')}
-                    className={`px-4 py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider transition cursor-pointer flex items-center space-x-2 ${
+                    className={`relative px-4 py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer flex items-center space-x-2 whitespace-nowrap ${
                       readersSubTab === 'officers'
-                        ? 'bg-blue-600 text-white shadow-sm ring-2 ring-blue-500/30'
+                        ? 'text-white'
                         : 'bg-slate-900 text-slate-300 border border-slate-800 hover:bg-slate-800 hover:text-white'
                     }`}
                   >
-                    <UserCheck className="h-4 w-4" />
-                    <span>Field Staff Officers ({readers.length})</span>
+                    {readersSubTab === 'officers' && (
+                      <ActiveNavIndicator layoutId="admin-readers-subtab" className="absolute inset-0 rounded-xl bg-blue-600 shadow-sm" />
+                    )}
+                    <UserCheck className="relative z-10 h-4 w-4 shrink-0" />
+                    <span className="relative z-10">Field Staff Officers ({readers.length})</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => setReadersSubTab('routes')}
-                    className={`px-4 py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider transition cursor-pointer flex items-center space-x-2 ${
+                    className={`relative px-4 py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer flex items-center space-x-2 whitespace-nowrap ${
                       readersSubTab === 'routes'
-                        ? 'bg-blue-600 text-white shadow-sm ring-2 ring-blue-500/30'
+                        ? 'text-white'
                         : 'bg-slate-900 text-slate-300 border border-slate-800 hover:bg-slate-800 hover:text-white'
                     }`}
                   >
-                    <MapPin className="h-4 w-4" />
-                    <span>Zone Route Allocations ({routes.length})</span>
+                    {readersSubTab === 'routes' && (
+                      <ActiveNavIndicator layoutId="admin-readers-subtab" className="absolute inset-0 rounded-xl bg-blue-600 shadow-sm" />
+                    )}
+                    <MapPin className="relative z-10 h-4 w-4 shrink-0" />
+                    <span className="relative z-10">Zone Route Allocations ({routes.length})</span>
                   </button>
                 </div>
 
+                <SubViewStage moduleKey={readersSubTab}>
                 {readersSubTab === 'officers' && (
                   <>
                     {/* Header & Main Controls */}
@@ -9229,6 +9158,7 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                 </div>
               </div>
             )}
+                </SubViewStage>
               </div>
             );
           })()}
@@ -9243,15 +9173,18 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                   <button
                     type="button"
                     onClick={() => handleMetersSubTabChange('inventory')}
-                    className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0 ${
+                    className={`relative px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0 ${
                       metersSubTab === 'inventory'
-                        ? 'bg-blue-600 text-white shadow-xs'
+                        ? 'text-white'
                         : 'text-slate-400 hover:bg-slate-800/80 hover:text-white'
                     }`}
                   >
-                    <Gauge className="h-3.5 w-3.5 shrink-0" />
-                    <span>Physical Meter Inventory</span>
-                    <span className="font-mono tabular-nums text-[11px] opacity-80">
+                    {metersSubTab === 'inventory' && (
+                      <ActiveNavIndicator layoutId="admin-meters-subtab" className="absolute inset-0 rounded-lg bg-blue-600 shadow-xs" />
+                    )}
+                    <Gauge className="relative z-10 h-3.5 w-3.5 shrink-0" />
+                    <span className="relative z-10">Physical Meter Inventory</span>
+                    <span className="relative z-10 font-mono tabular-nums text-[11px] opacity-80">
                       {meters.length}
                     </span>
                   </button>
@@ -9259,20 +9192,23 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                   <button
                     type="button"
                     onClick={() => handleMetersSubTabChange('installations')}
-                    className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0 ${
+                    className={`relative px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0 ${
                       metersSubTab === 'installations'
-                        ? 'bg-blue-600 text-white shadow-xs'
+                        ? 'text-white'
                         : 'text-slate-400 hover:bg-slate-800/80 hover:text-white'
                     }`}
                   >
-                    <Wrench className="h-3.5 w-3.5 shrink-0" />
-                    <span>Installation Requests &amp; Meter ID Issuance</span>
-                    <span className="font-mono tabular-nums text-[11px] opacity-80">
+                    {metersSubTab === 'installations' && (
+                      <ActiveNavIndicator layoutId="admin-meters-subtab" className="absolute inset-0 rounded-lg bg-blue-600 shadow-xs" />
+                    )}
+                    <Wrench className="relative z-10 h-3.5 w-3.5 shrink-0" />
+                    <span className="relative z-10">Installation Requests &amp; Meter ID Issuance</span>
+                    <span className="relative z-10 font-mono tabular-nums text-[11px] opacity-80">
                       {installationRequests.length}
                     </span>
                     {pendingInstallationsCount > 0 && (
                       <span
-                        className={`font-mono tabular-nums text-[11px] font-semibold ${
+                        className={`relative z-10 font-mono tabular-nums text-[11px] font-semibold ${
                           metersSubTab === 'installations' ? 'text-amber-200' : 'text-amber-400'
                         }`}
                       >
@@ -9287,6 +9223,7 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                 </div>
               </div>
 
+              <SubViewStage moduleKey={metersSubTab}>
               {metersSubTab === 'installations' ? (
                 <WaterMeterInstallationsManager
                   requests={installationRequests}
@@ -9773,6 +9710,7 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                   })()}
                 </>
               )}
+              </SubViewStage>
             </div>
           )}
 
@@ -10192,19 +10130,22 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                   </p>
                 </div>
 
-                <div className="flex items-center gap-1.5 bg-slate-950 border border-slate-800 p-1 rounded-xl shrink-0">
+                <div className="flex flex-wrap items-center gap-1.5 bg-slate-950 border border-slate-800 p-1 rounded-xl shrink-0">
                   <button
                     type="button"
                     onClick={() => handleAnnouncementsSubTabChange('bulletin')}
-                    className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition flex items-center gap-2 cursor-pointer ${
+                    className={`relative px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors flex items-center gap-2 cursor-pointer whitespace-nowrap ${
                       announcementsSubTab === 'bulletin'
-                        ? 'bg-blue-600 text-white'
+                        ? 'text-white'
                         : 'text-slate-300 hover:text-white hover:bg-slate-800'
                     }`}
                   >
-                    <BookOpen className="h-3.5 w-3.5" />
-                    <span>Advisories</span>
-                    <span className="font-mono tabular-nums text-[11px] opacity-85">
+                    {announcementsSubTab === 'bulletin' && (
+                      <ActiveNavIndicator layoutId="admin-announcements-subtab" className="absolute inset-0 rounded-lg bg-blue-600 shadow-xs" />
+                    )}
+                    <BookOpen className="relative z-10 h-3.5 w-3.5 shrink-0" />
+                    <span className="relative z-10">Advisories</span>
+                    <span className="relative z-10 font-mono tabular-nums text-[11px] opacity-85">
                       ({announcements.length})
                     </span>
                   </button>
@@ -10212,20 +10153,23 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                   <button
                     type="button"
                     onClick={() => handleAnnouncementsSubTabChange('customer_service')}
-                    className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition flex items-center gap-2 cursor-pointer ${
+                    className={`relative px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors flex items-center gap-2 cursor-pointer whitespace-nowrap ${
                       announcementsSubTab === 'customer_service'
-                        ? 'bg-blue-600 text-white'
+                        ? 'text-white'
                         : 'text-slate-300 hover:text-white hover:bg-slate-800'
                     }`}
                   >
-                    <MessageSquare className="h-3.5 w-3.5" />
-                    <span>Customer Service</span>
+                    {announcementsSubTab === 'customer_service' && (
+                      <ActiveNavIndicator layoutId="admin-announcements-subtab" className="absolute inset-0 rounded-lg bg-blue-600 shadow-xs" />
+                    )}
+                    <MessageSquare className="relative z-10 h-3.5 w-3.5 shrink-0" />
+                    <span className="relative z-10">Customer Service</span>
                     {pendingReportsCount > 0 ? (
-                      <span className="text-[11px] px-1.5 py-0.5 bg-rose-600 text-white rounded-md font-mono tabular-nums font-bold">
+                      <span className="relative z-10 text-[11px] px-1.5 py-0.5 bg-rose-600 text-white rounded-md font-mono tabular-nums font-bold">
                         {pendingReportsCount}
                       </span>
                     ) : (
-                      <span className="font-mono tabular-nums text-[11px] opacity-85">
+                      <span className="relative z-10 font-mono tabular-nums text-[11px] opacity-85">
                         ({reports.length})
                       </span>
                     )}
@@ -10233,6 +10177,7 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                 </div>
               </div>
 
+              <SubViewStage moduleKey={announcementsSubTab}>
               {/* Sub-tab A: Public Advisories Bulletin */}
               {announcementsSubTab === 'bulletin' && (
                 <div className="space-y-5 animate-fade-in">
@@ -10411,6 +10356,7 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                   />
                 </div>
               )}
+              </SubViewStage>
             </div>
             );
           })()}
@@ -10732,16 +10678,19 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                             setAdminBillsViewTab('billed');
                             setBillStatusFilter('all');
                           }}
-                          className={`px-4 py-2.5 rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0 ${
+                          className={`relative px-4 py-2.5 rounded-xl text-xs font-bold transition-colors flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0 ${
                             adminBillsViewTab === 'billed'
-                              ? 'bg-amber-500 text-slate-950 shadow-sm'
+                              ? 'text-slate-950'
                               : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                           }`}
                         >
-                          <CreditCard className="h-4 w-4 shrink-0" />
-                          <span>Billed (Accounts to Settle)</span>
+                          {adminBillsViewTab === 'billed' && (
+                            <ActiveNavIndicator layoutId="admin-bills-viewtab" className="absolute inset-0 rounded-xl bg-amber-500 shadow-sm" />
+                          )}
+                          <CreditCard className="relative z-10 h-4 w-4 shrink-0" />
+                          <span className="relative z-10">Billed (Accounts to Settle)</span>
                           <span
-                            className={`font-mono tabular-nums text-[11px] font-black px-2 py-0.5 rounded-md ${
+                            className={`relative z-10 font-mono tabular-nums text-[11px] font-black px-2 py-0.5 rounded-md ${
                               adminBillsViewTab === 'billed'
                                 ? 'bg-slate-950/20 text-slate-950'
                                 : 'bg-slate-800 text-amber-300'
@@ -10757,16 +10706,19 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                             setAdminBillsViewTab('history');
                             setBillStatusFilter('all');
                           }}
-                          className={`px-4 py-2.5 rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0 ${
+                          className={`relative px-4 py-2.5 rounded-xl text-xs font-bold transition-colors flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0 ${
                             adminBillsViewTab === 'history'
-                              ? 'bg-emerald-600 text-white shadow-sm'
+                              ? 'text-white'
                               : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                           }`}
                         >
-                          <CheckCircle className="h-4 w-4 shrink-0" />
-                          <span>Billing History (Cleared)</span>
+                          {adminBillsViewTab === 'history' && (
+                            <ActiveNavIndicator layoutId="admin-bills-viewtab" className="absolute inset-0 rounded-xl bg-emerald-600 shadow-sm" />
+                          )}
+                          <CheckCircle className="relative z-10 h-4 w-4 shrink-0" />
+                          <span className="relative z-10">Billing History (Cleared)</span>
                           <span
-                            className={`font-mono tabular-nums text-[11px] font-black px-2 py-0.5 rounded-md ${
+                            className={`relative z-10 font-mono tabular-nums text-[11px] font-black px-2 py-0.5 rounded-md ${
                               adminBillsViewTab === 'history'
                                 ? 'bg-white/20 text-white'
                                 : 'bg-slate-800 text-emerald-300'
@@ -12138,33 +12090,39 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
           {activeTab === 'settings' && (
             <div className="space-y-6 animate-fade-in" id="settings-tab">
               {/* Settings Module Sub-Navigation */}
-              <div className="flex flex-wrap items-center justify-between gap-4 pb-2 border-b border-slate-200">
-                <div className="flex flex-wrap gap-2 overflow-x-auto scrollbar-none">
+              <div className="bg-slate-900 border border-slate-800 rounded-xl p-1.5 overflow-x-auto no-scrollbar">
+                <div className="flex items-center gap-1 min-w-max">
                   <button
                     type="button"
                     onClick={() => setSettingsSubTab('profile')}
-                    className={`px-4 py-2.5 rounded-none text-xs font-black uppercase tracking-wider transition flex items-center space-x-2 border cursor-pointer ${
+                    className={`relative px-4 py-2 rounded-lg text-xs font-semibold transition-colors flex items-center space-x-2 cursor-pointer whitespace-nowrap shrink-0 ${
                       settingsSubTab === 'profile'
-                        ? 'bg-slate-900 text-white border-slate-900 shadow'
-                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                        ? 'text-white'
+                        : 'text-slate-400 hover:bg-slate-800/80 hover:text-white'
                     }`}
                   >
-                    <Building className="h-4 w-4 shrink-0 text-sky-400" />
-                    <span>Admin Profile & District</span>
+                    {settingsSubTab === 'profile' && (
+                      <ActiveNavIndicator layoutId="admin-settings-subtab" className="absolute inset-0 rounded-lg bg-blue-600 shadow-xs" />
+                    )}
+                    <Building className={`relative z-10 h-4 w-4 shrink-0 ${settingsSubTab === 'profile' ? 'text-white' : 'text-sky-400'}`} />
+                    <span className="relative z-10">Admin Profile &amp; District</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => setSettingsSubTab('users')}
-                    className={`px-4 py-2.5 rounded-none text-xs font-black uppercase tracking-wider transition flex items-center space-x-2 border cursor-pointer ${
+                    className={`relative px-4 py-2 rounded-lg text-xs font-semibold transition-colors flex items-center space-x-2 cursor-pointer whitespace-nowrap shrink-0 ${
                       settingsSubTab === 'users'
-                        ? 'bg-slate-900 text-white border-slate-900 shadow'
-                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                        ? 'text-white'
+                        : 'text-slate-400 hover:bg-slate-800/80 hover:text-white'
                     }`}
                   >
-                    <Users className="h-4 w-4 shrink-0 text-blue-400" />
-                    <span>Staff Directory & Access Roles</span>
-                    <span className="bg-slate-800 text-slate-300 font-mono text-[10px] px-1.5 py-0.5 rounded-sm">
+                    {settingsSubTab === 'users' && (
+                      <ActiveNavIndicator layoutId="admin-settings-subtab" className="absolute inset-0 rounded-lg bg-blue-600 shadow-xs" />
+                    )}
+                    <Users className={`relative z-10 h-4 w-4 shrink-0 ${settingsSubTab === 'users' ? 'text-white' : 'text-blue-400'}`} />
+                    <span className="relative z-10">Staff Directory &amp; Access Roles</span>
+                    <span className="relative z-10 font-mono tabular-nums text-[11px] opacity-85">
                       {staffList.length}
                     </span>
                   </button>
@@ -12172,22 +12130,26 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                   <button
                     type="button"
                     onClick={() => setSettingsSubTab('tariff')}
-                    className={`px-4 py-2.5 rounded-lg text-xs font-bold tracking-wide transition flex items-center space-x-2 border cursor-pointer ${
+                    className={`relative px-4 py-2 rounded-lg text-xs font-semibold transition-colors flex items-center space-x-2 cursor-pointer whitespace-nowrap shrink-0 ${
                       settingsSubTab === 'tariff'
-                        ? 'bg-blue-600 text-white border-blue-500 shadow-sm'
-                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                        ? 'text-white'
+                        : 'text-slate-400 hover:bg-slate-800/80 hover:text-white'
                     }`}
                   >
+                    {settingsSubTab === 'tariff' && (
+                      <ActiveNavIndicator layoutId="admin-settings-subtab" className="absolute inset-0 rounded-lg bg-blue-600 shadow-xs" />
+                    )}
                     <TrendingUp
-                      className={`h-4 w-4 shrink-0 ${
-                        settingsSubTab === 'tariff' ? 'text-emerald-300' : 'text-emerald-600'
+                      className={`relative z-10 h-4 w-4 shrink-0 ${
+                        settingsSubTab === 'tariff' ? 'text-emerald-200' : 'text-emerald-400'
                       }`}
                     />
-                    <span>Water Tariff &amp; Price Adjustments</span>
+                    <span className="relative z-10">Water Tariff &amp; Price Adjustments</span>
                   </button>
                 </div>
               </div>
 
+              <SubViewStage moduleKey={settingsSubTab}>
               {/* VIEW 1: ADMINISTRATOR PROFILE & DISTRICT SETTINGS */}
               {settingsSubTab === 'profile' && (
                 <div className="space-y-6">
@@ -12453,6 +12415,7 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                   }}
                 />
               )}
+              </SubViewStage>
             </div>
           )}
 
@@ -12705,7 +12668,7 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
           })()}
 
 
-          </>
+          </ModuleStage>
           )}
 
         </div>
@@ -16138,5 +16101,6 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
       />
 
     </div>
+    </PortalMotionProvider>
   );
 }
