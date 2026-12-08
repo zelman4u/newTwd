@@ -62,37 +62,105 @@ export interface OdometerConsumptionResult {
   rolledOver: boolean;
 }
 
+function hasNumericInput(value: unknown): boolean {
+  if (value === undefined || value === null || value === '') return false;
+  const parsed = typeof value === 'string' ? Number(value.trim()) : Number(value);
+  return Number.isFinite(parsed);
+}
+
 /**
  * Computes volumetric water consumption (m³) between two 5-digit odometer dial indices,
- * supporting physical 5-digit dial wrap-around (99999 -> 00000).
+ * supporting physical 5-digit dial wrap-around (99999 -> 00000) and cleanly repairing
+ * partial records where one of (previous, current, consumption) is missing or zeroed out.
  *
- * Example:
- * - Normal:   previous = 04377, current = 04393 => consumption = 16 m³, rolledOver = false
- * - Rollover: previous = 99990, current = 00005 => consumption = (100000 - 99990) + 5 = 15 m³, rolledOver = true
+ * Examples:
+ * - Normal:            previous = 04377, current = 04393 => consumption = 16 m³, rolledOver = false
+ * - Rollover:          previous = 99990, current = 00005 => consumption = 15 m³, rolledOver = true
+ * - Missing previous:  previous = 0/empty, current = 00036, explicit = 15 => previous = 00021, current = 00036, consumption = 15 m³
+ * - Missing current:   previous = 00021, current = empty, explicit = 15 => previous = 00021, current = 00036, consumption = 15 m³
+ * - Missing consumes:  previous = 00021, current = 00036, explicit = 0/empty => previous = 00021, current = 00036, consumption = 15 m³
  */
 export function computeOdometerConsumption(
   previous: unknown,
   current: unknown,
   explicitConsumption?: unknown
 ): OdometerConsumptionResult {
-  const prev = normalizeOdometerReading(previous);
-  const curr = normalizeOdometerReading(current);
+  const hasPrevInput = hasNumericInput(previous);
+  const hasCurrInput = hasNumericInput(current);
+  const hasExpInput = hasNumericInput(explicitConsumption);
+
+  const prev = hasPrevInput ? normalizeOdometerReading(previous) : 0;
+  const curr = hasCurrInput ? normalizeOdometerReading(current) : 0;
+  const expVal = hasExpInput ? Math.round(Number(explicitConsumption)) : null;
+  const validExp = expVal !== null && Number.isFinite(expVal) && expVal >= 0 ? expVal : null;
+
+  // Case 1: Both dials missing, only explicit consumption exists
+  if (!hasPrevInput && !hasCurrInput) {
+    if (validExp !== null && validExp > 0) {
+      return {
+        previousReading: 0,
+        currentReading: validExp % ODOMETER_MODULO,
+        consumption: validExp,
+        rolledOver: false,
+      };
+    }
+    return {
+      previousReading: 0,
+      currentReading: 0,
+      consumption: 0,
+      rolledOver: false,
+    };
+  }
+
+  // Case 2: Current dial omitted (or unrecorded 0 with non-rollover positive previous)
+  const isUnrecordedCurrZero =
+    !hasCurrInput ||
+    (curr === 0 && prev > 0 && prev < 95000 && validExp !== null && validExp > 0 && validExp <= 50000);
+  if (isUnrecordedCurrZero) {
+    if (validExp !== null && validExp >= 0) {
+      const derivedCurr = (prev + validExp) % ODOMETER_MODULO;
+      return {
+        previousReading: prev,
+        currentReading: derivedCurr,
+        consumption: validExp,
+        rolledOver: derivedCurr < prev,
+      };
+    }
+    // Current dial literally omitted and no consumption -> baseline only (no phantom 99999->00000 rollover)
+    return {
+      previousReading: prev,
+      currentReading: prev,
+      consumption: 0,
+      rolledOver: false,
+    };
+  }
+
+  // Case 3: Previous dial omitted OR defaulted to 0 while current > 0 and valid positive consumption < current
+  // (e.g. previous=0/undefined, current=36, consumption=15 -> true previous is 21, never 00000 -> 00036 = 15)
+  const isMissingOrZeroPrevWithConsistentExp =
+    (!hasPrevInput && validExp !== null && validExp >= 0 && validExp <= 50000) ||
+    (prev === 0 && curr > 0 && validExp !== null && validExp > 0 && validExp < curr);
+  if (isMissingOrZeroPrevWithConsistentExp && validExp !== null) {
+    const derivedPrev = (((curr - validExp) % ODOMETER_MODULO) + ODOMETER_MODULO) % ODOMETER_MODULO;
+    return {
+      previousReading: derivedPrev,
+      currentReading: curr,
+      consumption: validExp,
+      rolledOver: curr < derivedPrev,
+    };
+  }
+
+  // Case 4: Both previous and current are present -> always compute exact consumption (handles missing/0 consumption)
   const rolledOver = curr < prev;
   const computed = rolledOver ? ODOMETER_MODULO - prev + curr : curr - prev;
 
-  if (explicitConsumption !== undefined && explicitConsumption !== null && explicitConsumption !== '') {
-    const expNum = Number(explicitConsumption);
-    if (Number.isFinite(expNum) && expNum >= 0) {
-      const roundedExp = Math.round(expNum);
-      if ((prev + roundedExp) % ODOMETER_MODULO === curr) {
-        return {
-          previousReading: prev,
-          currentReading: curr,
-          consumption: roundedExp,
-          rolledOver,
-        };
-      }
-    }
+  if (validExp !== null && (prev + validExp) % ODOMETER_MODULO === curr) {
+    return {
+      previousReading: prev,
+      currentReading: curr,
+      consumption: validExp,
+      rolledOver,
+    };
   }
 
   return {
@@ -100,6 +168,58 @@ export function computeOdometerConsumption(
     currentReading: curr,
     consumption: computed,
     rolledOver,
+  };
+}
+
+/**
+ * Resolves the authoritative 5-digit odometer triplet (previousReading, presentReading/currentReading, consumption)
+ * from any raw or partially-populated MeterReading record.
+ * Guarantees presentReading/currentReading never collapse to 0 when the sibling field holds the true dial,
+ * and guarantees (previousReading + consumption) % 100000 === currentReading.
+ */
+export function resolveReadingOdometer(
+  reading?: {
+    previousReading?: unknown;
+    presentReading?: unknown;
+    currentReading?: unknown;
+    consumption?: unknown;
+  } | null
+): OdometerConsumptionResult & { presentReading: number } {
+  if (!reading) {
+    return {
+      previousReading: 0,
+      presentReading: 0,
+      currentReading: 0,
+      consumption: 0,
+      rolledOver: false,
+    };
+  }
+
+  const rawPres = reading.presentReading;
+  const rawCurr = reading.currentReading;
+  const presNum = hasNumericInput(rawPres) ? normalizeOdometerReading(rawPres) : null;
+  const currNum = hasNumericInput(rawCurr) ? normalizeOdometerReading(rawCurr) : null;
+
+  let resolvedDial: unknown = undefined;
+  if (presNum !== null && presNum > 0) {
+    resolvedDial = presNum;
+  } else if (currNum !== null && currNum > 0) {
+    resolvedDial = currNum;
+  } else if (presNum !== null) {
+    resolvedDial = presNum;
+  } else if (currNum !== null) {
+    resolvedDial = currNum;
+  }
+
+  const result = computeOdometerConsumption(
+    reading.previousReading,
+    resolvedDial,
+    reading.consumption
+  );
+
+  return {
+    ...result,
+    presentReading: result.currentReading,
   };
 }
 

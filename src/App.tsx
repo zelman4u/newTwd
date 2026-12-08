@@ -14,6 +14,7 @@ import { mockDb } from './mockDb';
 import { User } from './types';
 import { LoadingProvider, useLoading } from './context/LoadingContext';
 import { ToastProvider, useToast } from './context/ToastContext';
+import GlobalLoadingSpinner from './components/common/GlobalLoadingSpinner';
 import { startGracePeriodScanner, stopGracePeriodScanner } from './services/gracePeriodScannerService';
 import {
   ensureRealtimeFirestoreListeners,
@@ -267,34 +268,11 @@ function AppContent() {
   return (
     <div className="min-h-screen bg-slate-950 text-slate-200 selection:bg-blue-800 selection:text-slate-100 relative overflow-x-hidden">
       {isAppInitializing ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 backdrop-blur-md animate-fade-in">
-          <div className="flex flex-col items-center justify-center text-center p-8 max-w-sm mx-auto">
-            <div className="relative mb-5 flex items-center justify-center">
-              <div className="absolute -inset-4 rounded-full bg-blue-500/25 blur-xl animate-pulse"></div>
-              <div className="absolute -inset-1.5 rounded-3xl bg-linear-to-r from-blue-600 via-cyan-400 to-indigo-600 opacity-80 blur-sm animate-spin-slow"></div>
-              <div className="relative h-20 w-20 rounded-2xl bg-slate-900 border-2 border-white/30 shadow-2xl flex items-center justify-center backdrop-blur-md overflow-hidden p-0.5">
-                <img 
-                  src="https://lh3.googleusercontent.com/d/1R8aOCfamLWF4BN_r3Nk02-6juOR6Zqjg"
-                  alt="Tagoloan Water District"
-                  referrerPolicy="no-referrer"
-                  onError={(e) => {
-                    (e.target as HTMLImageElement).src = 'https://drive.google.com/thumbnail?id=1R8aOCfamLWF4BN_r3Nk02-6juOR6Zqjg&sz=w500';
-                  }}
-                  className="w-full h-full object-cover rounded-xl animate-pulse"
-                />
-              </div>
-            </div>
-            <h3 className="text-base font-black text-slate-100 tracking-tight mb-1 animate-pulse">
-              Connecting to Tagoloan Water District
-            </h3>
-            <p className="text-xs text-slate-400 max-w-xs leading-relaxed font-medium">
-              Initializing municipal portal environment and fetching active session data...
-            </p>
-            <div className="w-44 h-1.5 bg-slate-800 rounded-full mt-4 overflow-hidden border border-slate-700/60">
-              <div className="h-full bg-linear-to-r from-blue-600 via-cyan-400 to-blue-600 rounded-full animate-indeterminate"></div>
-            </div>
-          </div>
-        </div>
+        <GlobalLoadingSpinner
+          message="Connecting to Tagoloan Water District"
+          subtext="Initializing portal environment and fetching active session data..."
+          fullScreen={true}
+        />
       ) : (
         <AnimatePresence mode="wait">
         {isRegisterOpen ? (

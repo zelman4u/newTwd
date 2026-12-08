@@ -19,8 +19,7 @@ import {
   Calendar, 
   Users, 
   Droplet, 
-  TrendingUp, 
-  Sparkles,
+  TrendingUp,
   Download,
   CheckCircle,
   AlertTriangle
@@ -190,7 +189,7 @@ export default function AdminAnalyticsSection({
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div className="flex items-center space-x-2">
                 <div className="p-1.5 bg-amber-50 text-amber-600 rounded-lg">
-                  <Sparkles className="h-4 w-4" />
+                  <TrendingUp className="h-4 w-4" />
                 </div>
                 <h4 className="text-xs font-extrabold text-slate-900 uppercase tracking-wider">Operational Health Signals</h4>
               </div>

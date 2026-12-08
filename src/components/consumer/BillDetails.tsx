@@ -43,7 +43,7 @@ import {
   TariffTierBreakdown,
   WaterTariffConfig
 } from '../../utils/tariffCalculator';
-import { computeOdometerConsumption, formatOdometerReading } from '../../utils/odometer';
+import { formatOdometerReading, resolveReadingOdometer } from '../../utils/odometer';
 import { downloadWaterBillingNoticePdf, printCleanElement } from '../../utils/receiptPdfGenerator';
 import { Modal, ModalHeader, ModalBody, ModalFooter, ModalButton } from '../ui/Modal';
 
@@ -109,23 +109,11 @@ export function computeBillBreakdown(
   const typeAbbrev = isComm ? 'COMM' : 'RES';
   const schedule = resolveScheduleForReading(reading, isComm);
   
-  const resolvedPresent = reading
-    ? typeof reading.presentReading === 'number' && reading.presentReading > 0
-      ? reading.presentReading
-      : typeof reading.currentReading === 'number' && reading.currentReading > 0
-        ? reading.currentReading
-        : reading.presentReading ?? reading.currentReading
-    : 0;
-
   const odo = reading
-    ? computeOdometerConsumption(
-        reading.previousReading,
-        resolvedPresent,
-        reading.consumption
-      )
-    : { previousReading: 0, currentReading: 0, consumption: 0, rolledOver: false };
+    ? resolveReadingOdometer(reading)
+    : { previousReading: 0, presentReading: 0, currentReading: 0, consumption: 0, rolledOver: false };
   const previousReading = odo.previousReading;
-  const presentReading = odo.currentReading;
+  const presentReading = odo.presentReading;
   const consumption = odo.consumption;
 
   const classification: 'Residential' | 'Commercial' = isComm ? 'Commercial' : 'Residential';
@@ -144,12 +132,12 @@ export function computeBillBreakdown(
       ? assessment.franchiseTax
       : calculateFranchiseTax(billAmount, schedule);
 
-  // Arrears (Previous unpaid balance)
+  // Arrears (Previous unpaid balance) — never fabricate arrears when no reading/bill exists
   const arrears = settlement
     ? settlement.arrears
     : assessment
       ? assessment.arrears
-      : Math.max(0, consumer.outstandingBalance || 0);
+      : 0;
 
   // Total current charges = Bill Amt + Franchise Tax + Arrears
   const totalAmount = settlement
@@ -631,8 +619,8 @@ export const BillDetails: React.FC<BillDetailsProps> = ({
           </div>
 
           {/* Meter Reading & Consumption Box with Explicit Column Widths */}
-          <div className="py-3.5 border-b-2 border-dashed border-slate-800 print:border-slate-300">
-            <table className="w-full table-fixed text-xs">
+          <div className="py-3.5 border-b-2 border-dashed border-slate-800 print:border-slate-300 overflow-x-auto">
+            <table className="w-full min-w-[340px] table-fixed text-xs">
               <thead>
                 <tr className="text-slate-400 print:text-slate-600 font-bold border-b border-slate-800 print:border-slate-300">
                   <th className="text-left pb-1.5 pr-2 w-1/4">Previous Reading</th>

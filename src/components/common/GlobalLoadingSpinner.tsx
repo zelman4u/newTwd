@@ -1,108 +1,143 @@
-/**
- * @license
- * SPDX-License-Identifier: Apache-2.0
- */
-
 import React, { useState } from 'react';
-import { Waves, Droplet, Sparkles, RefreshCw, ShieldCheck } from 'lucide-react';
+import { Droplet } from 'lucide-react';
+
+const OFFICIAL_LOGO_URL = 'https://lh3.googleusercontent.com/d/1R8aOCfamLWF4BN_r3Nk02-6juOR6Zqjg';
+const FALLBACK_LOGO_URL = 'https://drive.google.com/thumbnail?id=1R8aOCfamLWF4BN_r3Nk02-6juOR6Zqjg&sz=w500';
+
+// Keep resolved logo URL at module level so the crest stays steady across mounts without blinking
+let resolvedCrestUrl = OFFICIAL_LOGO_URL;
+let crestFailedPermanently = false;
+
+if (typeof window !== 'undefined') {
+  const preloadImg = new Image();
+  preloadImg.referrerPolicy = 'no-referrer';
+  preloadImg.src = OFFICIAL_LOGO_URL;
+  preloadImg.onerror = () => {
+    resolvedCrestUrl = FALLBACK_LOGO_URL;
+    const fallbackImg = new Image();
+    fallbackImg.referrerPolicy = 'no-referrer';
+    fallbackImg.src = FALLBACK_LOGO_URL;
+  };
+}
 
 interface GlobalLoadingSpinnerProps {
   message?: string;
+  subtext?: string;
   subMessage?: string;
+  fullScreen?: boolean;
   fullscreen?: boolean;
-  variant?: 'water' | 'spinner' | 'minimal';
-  className?: string;
+  minimal?: boolean;
+  progress?: number;
 }
 
-export default function GlobalLoadingSpinner({
-  message = 'Processing request...',
-  subMessage = 'Connecting to Tagoloan Water District servers',
-  fullscreen = true,
-  variant = 'water',
-  className = ''
-}: GlobalLoadingSpinnerProps) {
-  const [imgSrc, setImgSrc] = useState('https://lh3.googleusercontent.com/d/1R8aOCfamLWF4BN_r3Nk02-6juOR6Zqjg');
-  const [imgError, setImgError] = useState(false);
+export const GlobalLoadingSpinner: React.FC<GlobalLoadingSpinnerProps> = ({
+  message = 'Loading Tagoloan Water District...',
+  subtext,
+  subMessage,
+  fullScreen,
+  fullscreen,
+  minimal = false,
+  progress,
+}) => {
+  const [logoSrc, setLogoSrc] = useState(resolvedCrestUrl);
+  const [logoError, setLogoError] = useState(crestFailedPermanently);
+
+  const isFullScreen = fullScreen ?? fullscreen ?? true;
+  const displaySubtext = subtext ?? subMessage ?? 'Preparing your workspace and records...';
+
+  const clampedProgress =
+    typeof progress === 'number' ? Math.max(0, Math.min(100, progress)) : undefined;
 
   const content = (
-    <div className={`flex flex-col items-center justify-center text-center p-6 sm:p-8 max-w-sm mx-auto ${className}`}>
-      {/* Official Municipal District Header Badge */}
-      <div className="mb-4 inline-flex items-center space-x-2 px-3 py-1 rounded-full bg-blue-950/80 border border-blue-500/30 text-[10px] font-black uppercase tracking-wider text-blue-300 shadow-sm">
-        <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-ping" />
-        <span>TAGOLOAN WATER DISTRICT</span>
-      </div>
-
-      {/* Visual Animation Container with Image Logo */}
-      <div className="relative mb-5 flex items-center justify-center">
-        {/* Outer Glow & Ambient Rings */}
-        <div className="absolute -inset-4 rounded-full bg-blue-500/25 blur-xl animate-pulse"></div>
-        <div className="absolute -inset-1.5 rounded-3xl bg-linear-to-r from-blue-600 via-cyan-400 to-indigo-600 opacity-80 blur-sm animate-spin-slow"></div>
-
-        {/* Outer Image Logo Frame */}
-        <div className="relative h-20 w-20 rounded-2xl bg-slate-950 border-2 border-white/30 shadow-2xl flex items-center justify-center backdrop-blur-md overflow-hidden p-1">
-          {!imgError ? (
-            <img 
-              src={imgSrc}
-              alt="Tagoloan Water District Official Logo"
+    <div
+      className="flex flex-col items-center justify-center px-4 py-6 sm:p-6 text-center max-w-sm w-full mx-auto"
+      role="status"
+      aria-live="polite"
+      aria-busy="true"
+    >
+      {/* Steady Institutional Crest Icon + Smooth Outer Progress Ring */}
+      <div className="relative mb-5 sm:mb-6 h-20 w-20 flex items-center justify-center shrink-0">
+        <div
+          className="absolute inset-0 rounded-full border-2 border-slate-800 border-t-sky-400 animate-spin"
+          aria-hidden="true"
+        />
+        <div className="relative h-16 w-16 rounded-full bg-slate-900 border border-slate-700/80 shadow-lg flex items-center justify-center overflow-hidden p-0.5">
+          {!logoError ? (
+            <img
+              src={logoSrc}
+              alt="Tagoloan Water District"
               referrerPolicy="no-referrer"
+              loading="eager"
+              decoding="sync"
+              className="h-full w-full object-cover rounded-full"
               onError={() => {
-                if (imgSrc.includes('lh3.googleusercontent.com')) {
-                  setImgSrc('https://drive.google.com/thumbnail?id=1R8aOCfamLWF4BN_r3Nk02-6juOR6Zqjg&sz=w500');
+                if (logoSrc !== FALLBACK_LOGO_URL) {
+                  resolvedCrestUrl = FALLBACK_LOGO_URL;
+                  setLogoSrc(FALLBACK_LOGO_URL);
                 } else {
-                  setImgError(true);
+                  crestFailedPermanently = true;
+                  setLogoError(true);
                 }
               }}
-              className="w-full h-full object-contain rounded-xl animate-pulse"
             />
           ) : (
-            <div className="relative z-10 flex flex-col items-center justify-center">
-              <Waves className="h-8 w-8 text-blue-400 animate-bounce" />
-            </div>
+            <Droplet className="h-6 w-6 text-sky-400" />
           )}
-
-          {/* Shimmer Overlay */}
-          <div className="absolute inset-0 bg-linear-to-t from-slate-950/40 via-transparent to-white/10 pointer-events-none"></div>
-        </div>
-
-        {/* Floating Sparkle / Verified Shield Badge */}
-        <div className="absolute -bottom-1 -right-1 h-6 w-6 rounded-full bg-blue-600 text-white flex items-center justify-center shadow-lg ring-2 ring-slate-900 animate-bounce">
-          <Sparkles className="h-3 w-3 text-cyan-200" />
         </div>
       </div>
 
-      {/* Primary Message */}
-      <h3 className="text-base font-black text-slate-100 tracking-tight mb-1 animate-pulse">
-        {message}
-      </h3>
+      {/* Clear Institutional Typography */}
+      <div className="space-y-1.5 w-full">
+        {!minimal && (
+          <p className="text-xs font-semibold text-sky-400 tracking-wide">
+            Tagoloan Water District
+          </p>
+        )}
+        <h3 className="text-sm sm:text-base font-semibold text-slate-100 leading-snug">
+          {message}
+        </h3>
+        {!minimal && displaySubtext && (
+          <p className="text-xs text-slate-400 leading-relaxed max-w-xs mx-auto">
+            {displaySubtext}
+          </p>
+        )}
+      </div>
 
-      {/* Subtext */}
-      {subMessage && (
-        <p className="text-xs text-slate-400 max-w-xs leading-relaxed font-medium">
-          {subMessage}
+      {/* Smooth Thin Progress Track */}
+      <div className="w-40 sm:w-44 mt-5">
+        <div className="h-1 w-full bg-slate-800 rounded-full overflow-hidden">
+          {typeof clampedProgress === 'number' ? (
+            <div
+              className="h-full bg-sky-400 rounded-full transition-all duration-300"
+              style={{ width: `${clampedProgress}%` }}
+            />
+          ) : (
+            <div className="h-full w-full bg-sky-400/85 rounded-full animate-indeterminate" />
+          )}
+        </div>
+      </div>
+
+      {!minimal && (
+        <p className="mt-5 text-[11px] text-slate-500">
+          Misamis Oriental · Official Utility Portal
         </p>
       )}
-
-      {/* Subtle Progress Bar */}
-      <div className="w-44 h-1.5 bg-slate-800 rounded-full mt-4 overflow-hidden border border-slate-700/60">
-        <div className="h-full bg-linear-to-r from-blue-600 via-cyan-400 to-blue-600 rounded-full animate-indeterminate"></div>
-      </div>
     </div>
   );
 
-  if (fullscreen) {
+  if (isFullScreen) {
     return (
-      <div 
-        className="fixed inset-0 z-999 flex items-center justify-center bg-slate-950/80 backdrop-blur-md transition-all duration-300 animate-fade-in"
-        id="global-loading-overlay"
-        role="status"
-        aria-live="polite"
-      >
-        <div className="bg-slate-900/90 border border-slate-800 rounded-3xl shadow-2xl p-2 sm:p-4 ring-1 ring-white/10">
-          {content}
-        </div>
+      <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/95 backdrop-blur-xs p-4">
+        {content}
       </div>
     );
   }
 
-  return content;
-}
+  return (
+    <div className="w-full py-10 sm:py-12 px-4 flex items-center justify-center">
+      {content}
+    </div>
+  );
+};
+
+export default GlobalLoadingSpinner;

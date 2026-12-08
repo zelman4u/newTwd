@@ -40,15 +40,6 @@ export default function UnifiedLogin({ onLoginSuccess, onBackToHome, onNavigateT
   const [imgSrc, setImgSrc] = useState('https://lh3.googleusercontent.com/d/1R8aOCfamLWF4BN_r3Nk02-6juOR6Zqjg');
   const [imgLoaded, setImgLoaded] = useState(false);
 
-  // Lock body scroll while on login page to guarantee zero page scrolling
-  useEffect(() => {
-    const originalStyle = window.getComputedStyle(document.body).overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = originalStyle;
-    };
-  }, []);
-
   const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
     const { innerWidth, innerHeight } = window;
     const x = ((e.clientX / innerWidth) - 0.5) * 2;
@@ -566,7 +557,7 @@ export default function UnifiedLogin({ onLoginSuccess, onBackToHome, onNavigateT
 
   return (
     <div 
-      className="fixed inset-0 h-screen max-h-screen w-screen overflow-hidden flex flex-col justify-center items-center p-3 sm:p-4 select-none bg-slate-950"
+      className="relative min-h-dvh w-full overflow-x-hidden overflow-y-auto flex flex-col justify-center items-center px-3 py-6 sm:p-6 select-none bg-slate-950"
       id="unified-login-portal"
       onMouseMove={handleMouseMove}
       onMouseLeave={handleMouseLeave}
@@ -602,11 +593,11 @@ export default function UnifiedLogin({ onLoginSuccess, onBackToHome, onNavigateT
       </div>
 
       {/* Floating Ambient Orbs */}
-      <div className="absolute top-12 right-16 h-72 w-72 bg-blue-500/10 rounded-full blur-3xl animate-float-orb pointer-events-none"></div>
-      <div className="absolute bottom-12 left-16 h-80 w-80 bg-cyan-500/10 rounded-full blur-3xl animate-float-orb pointer-events-none" style={{ animationDelay: '-4s' }}></div>
+      <div className="fixed top-12 right-16 h-72 w-72 bg-blue-500/10 rounded-full blur-3xl animate-float-orb pointer-events-none"></div>
+      <div className="fixed bottom-12 left-16 h-80 w-80 bg-cyan-500/10 rounded-full blur-3xl animate-float-orb pointer-events-none" style={{ animationDelay: '-4s' }}></div>
 
       {/* Login Form Container */}
-      <div className="w-full max-w-md space-y-3.5 z-10 relative">
+      <div className="w-full max-w-md space-y-3.5 z-10 relative my-auto">
         
         {/* Back navigation */}
         <button 
@@ -618,7 +609,7 @@ export default function UnifiedLogin({ onLoginSuccess, onBackToHome, onNavigateT
         </button>
 
         {/* Login Card Container */}
-        <div className="bg-slate-900/90 backdrop-blur-2xl border-2 border-white/15 shadow-[0_25px_60px_-15px_rgba(0,0,0,0.9)] rounded-3xl p-6 sm:p-7 space-y-4 relative overflow-hidden ring-1 ring-blue-500/20">
+        <div className="bg-slate-900/90 backdrop-blur-2xl border-2 border-white/15 shadow-[0_25px_60px_-15px_rgba(0,0,0,0.9)] rounded-3xl p-5 sm:p-7 space-y-4 relative overflow-hidden ring-1 ring-blue-500/20">
           
           <div className="absolute top-0 left-0 right-0 h-[2px] bg-gradient-to-r from-transparent via-blue-400/60 to-transparent"></div>
 

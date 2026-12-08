@@ -70,24 +70,24 @@ const METER_BRANDS = [
 
 const METER_SIZES = ['1/2"', '3/4"', '1"', '1 1/2"', '2"'];
 
-function getStatusBadgeClasses(status: InstallationStatus): string {
+function getStatusTextClass(status: InstallationStatus): string {
   switch (status) {
     case 'Pending Review':
-      return 'bg-amber-500/15 text-amber-300 border-amber-500/40';
+      return 'text-amber-300';
     case 'Approved':
-      return 'bg-sky-500/15 text-sky-300 border-sky-500/40';
+      return 'text-sky-300';
     case 'Scheduled':
-      return 'bg-blue-500/15 text-blue-300 border-blue-500/40';
+      return 'text-blue-400';
     case 'Rescheduled':
-      return 'bg-indigo-500/15 text-indigo-300 border-indigo-500/40';
+      return 'text-indigo-300';
     case 'Installation in Progress':
-      return 'bg-cyan-500/15 text-cyan-300 border-cyan-500/40';
+      return 'text-cyan-300';
     case 'Installed':
-      return 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40';
+      return 'text-emerald-400';
     case 'Cancelled':
-      return 'bg-rose-500/15 text-rose-300 border-rose-500/40';
+      return 'text-rose-400';
     default:
-      return 'bg-slate-800 text-slate-300 border-slate-700';
+      return 'text-slate-300';
   }
 }
 
@@ -434,252 +434,214 @@ export const WaterMeterInstallationsManager: React.FC<WaterMeterInstallationsMan
   }, [consumers, requests]);
 
   return (
-    <div className="space-y-6">
-      {/* KPI SUMMARY STRIP — Locked 3-row CSS Grid guarantees pixel-exact horizontal number alignment */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3.5 items-stretch">
-        <div className="h-full bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-md grid grid-rows-[20px_36px_auto] content-start gap-1.5 text-left">
-          <div className="h-5 flex items-center justify-between gap-2 text-slate-400">
-            <span className="text-[10px] font-bold uppercase tracking-wider truncate">Total Requests</span>
-            <Wrench className="h-4 w-4 text-sky-400 shrink-0" />
-          </div>
-          <div className="h-9 flex items-center">
-            <span className="text-2xl leading-none font-black text-white font-mono tabular-nums">
+    <div className="space-y-5">
+      {/* UNIFIED 5-COLUMN PIPELINE KPI RIBBON (Single-Elevation Surface) */}
+      <div className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 divide-y lg:divide-y-0 sm:divide-x divide-slate-800">
+          <button
+            type="button"
+            onClick={() => setStatusFilter('All')}
+            className={`p-4 text-left transition cursor-pointer ${
+              statusFilter === 'All'
+                ? 'bg-slate-800/60 shadow-[inset_0_-2px_0_0_#3b82f6]'
+                : 'hover:bg-slate-800/35'
+            }`}
+          >
+            <div className="text-xs font-medium text-slate-400">Total Requests</div>
+            <div className="text-2xl font-bold text-white font-mono tabular-nums mt-1 leading-none">
               {stats.total}
-            </span>
-          </div>
-          <div className="text-[11px] leading-snug text-slate-400 self-start">
-            {unscheduledApplicantsCount > 0
-              ? `${unscheduledApplicantsCount} applicant(s) yet to schedule`
-              : 'All active meter applications'}
-          </div>
-        </div>
+            </div>
+            <div className="text-[11px] text-slate-500 mt-1.5 truncate">
+              {unscheduledApplicantsCount > 0
+                ? `${unscheduledApplicantsCount} yet to schedule`
+                : 'All meter applications'}
+            </div>
+          </button>
 
-        <button
-          type="button"
-          onClick={() => setStatusFilter(statusFilter === 'Pending Review' ? 'All' : 'Pending Review')}
-          className={`h-full text-left bg-slate-900 border rounded-2xl p-4 shadow-md grid grid-rows-[20px_36px_auto] content-start gap-1.5 transition cursor-pointer ${
-            statusFilter === 'Pending Review'
-              ? 'border-amber-500 ring-1 ring-amber-500/30'
-              : 'border-slate-800 hover:border-slate-700'
-          }`}
-        >
-          <div className="h-5 flex items-center justify-between gap-2 text-amber-300">
-            <span className="text-[10px] font-bold uppercase tracking-wider truncate">Pending Review</span>
-            <Clock className="h-4 w-4 text-amber-400 shrink-0" />
-          </div>
-          <div className="h-9 flex items-center">
-            <span className="text-2xl leading-none font-black text-amber-400 font-mono tabular-nums">
+          <button
+            type="button"
+            onClick={() => setStatusFilter(statusFilter === 'Pending Review' ? 'All' : 'Pending Review')}
+            className={`p-4 text-left transition cursor-pointer ${
+              statusFilter === 'Pending Review'
+                ? 'bg-amber-950/25 shadow-[inset_0_-2px_0_0_#f59e0b]'
+                : 'hover:bg-slate-800/35'
+            }`}
+          >
+            <div className="text-xs font-medium text-amber-300/90">Pending Review</div>
+            <div className="text-2xl font-bold text-amber-400 font-mono tabular-nums mt-1 leading-none">
               {stats.pendingReview}
-            </span>
-          </div>
-          <div className="text-[11px] leading-snug text-slate-400 self-start">
-            Awaiting schedule confirmation
-          </div>
-        </button>
+            </div>
+            <div className="text-[11px] text-slate-500 mt-1.5 truncate">
+              Awaiting schedule approval
+            </div>
+          </button>
 
-        <div className="h-full bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-md grid grid-rows-[20px_36px_auto] content-start gap-1.5 text-left">
-          <div className="h-5 flex items-center justify-between gap-2 text-blue-300">
-            <span className="text-[10px] font-bold uppercase tracking-wider truncate">Scheduled / Field</span>
-            <Calendar className="h-4 w-4 text-blue-400 shrink-0" />
-          </div>
-          <div className="h-9 flex items-center">
-            <span className="text-2xl leading-none font-black text-blue-400 font-mono tabular-nums">
+          <button
+            type="button"
+            onClick={() => setStatusFilter(statusFilter === 'Scheduled' ? 'All' : 'Scheduled')}
+            className={`p-4 text-left transition cursor-pointer ${
+              statusFilter === 'Scheduled'
+                ? 'bg-blue-950/25 shadow-[inset_0_-2px_0_0_#3b82f6]'
+                : 'hover:bg-slate-800/35'
+            }`}
+          >
+            <div className="text-xs font-medium text-blue-300/90">Scheduled &amp; Field</div>
+            <div className="text-2xl font-bold text-blue-400 font-mono tabular-nums mt-1 leading-none">
               {stats.scheduledActive}
-            </span>
-          </div>
-          <div className="text-[11px] leading-snug text-slate-400 self-start">
-            Approved, Scheduled &amp; In Progress
-          </div>
-        </div>
+            </div>
+            <div className="text-[11px] text-slate-500 mt-1.5 truncate">
+              Approved &amp; in progress
+            </div>
+          </button>
 
-        <button
-          type="button"
-          onClick={() =>
-            setStatusFilter(statusFilter === 'Awaiting Meter ID' ? 'All' : 'Awaiting Meter ID')
-          }
-          className={`h-full text-left bg-slate-900 border rounded-2xl p-4 shadow-md grid grid-rows-[20px_36px_auto] content-start gap-1.5 transition cursor-pointer ${
-            statusFilter === 'Awaiting Meter ID'
-              ? 'border-cyan-500 ring-1 ring-cyan-500/30'
-              : stats.awaitingMeterId > 0
-              ? 'border-cyan-500/40 hover:border-cyan-400'
-              : 'border-slate-800 hover:border-slate-700'
-          }`}
-        >
-          <div className="h-5 flex items-center justify-between gap-2 text-cyan-300">
-            <span className="text-[10px] font-bold uppercase tracking-wider truncate">Awaiting Meter ID</span>
-            <Gauge className="h-4 w-4 text-cyan-400 shrink-0" />
-          </div>
-          <div className="h-9 flex items-center">
-            <span className="text-2xl leading-none font-black text-cyan-400 font-mono tabular-nums">
+          <button
+            type="button"
+            onClick={() =>
+              setStatusFilter(statusFilter === 'Awaiting Meter ID' ? 'All' : 'Awaiting Meter ID')
+            }
+            className={`p-4 text-left transition cursor-pointer ${
+              statusFilter === 'Awaiting Meter ID'
+                ? 'bg-cyan-950/25 shadow-[inset_0_-2px_0_0_#06b6d4]'
+                : 'hover:bg-slate-800/35'
+            }`}
+          >
+            <div className="text-xs font-medium text-cyan-300/90">Awaiting Meter ID</div>
+            <div className="text-2xl font-bold text-cyan-400 font-mono tabular-nums mt-1 leading-none">
               {stats.awaitingMeterId}
-            </span>
-          </div>
-          <div className="text-[11px] leading-snug text-slate-400 self-start">
-            Installed · Issue Water Meter ID
-          </div>
-        </button>
+            </div>
+            <div className="text-[11px] text-slate-500 mt-1.5 truncate">
+              Installed · ready for ID
+            </div>
+          </button>
 
-        <button
-          type="button"
-          onClick={() =>
-            setStatusFilter(statusFilter === 'Pending Consumer IDs' ? 'All' : 'Pending Consumer IDs')
-          }
-          className={`h-full text-left bg-slate-900 border rounded-2xl p-4 shadow-md grid grid-rows-[20px_36px_auto] content-start gap-1.5 transition cursor-pointer col-span-2 sm:col-span-1 ${
-            statusFilter === 'Pending Consumer IDs'
-              ? 'border-emerald-500 ring-1 ring-emerald-500/30'
-              : 'border-slate-800 hover:border-slate-700'
-          }`}
-        >
-          <div className="h-5 flex items-center justify-between gap-2 text-emerald-300">
-            <span className="text-[10px] font-bold uppercase tracking-wider truncate">Meter ID Issued</span>
-            <ShieldCheck className="h-4 w-4 text-emerald-400 shrink-0" />
-          </div>
-          <div className="h-9 flex items-center">
-            <span className="text-2xl leading-none font-black text-emerald-400 font-mono tabular-nums">
+          <button
+            type="button"
+            onClick={() =>
+              setStatusFilter(statusFilter === 'Pending Consumer IDs' ? 'All' : 'Pending Consumer IDs')
+            }
+            className={`p-4 text-left transition cursor-pointer col-span-2 sm:col-span-1 ${
+              statusFilter === 'Pending Consumer IDs'
+                ? 'bg-emerald-950/25 shadow-[inset_0_-2px_0_0_#10b981]'
+                : 'hover:bg-slate-800/35'
+            }`}
+          >
+            <div className="text-xs font-medium text-emerald-300/90">Meter ID Issued</div>
+            <div className="text-2xl font-bold text-emerald-400 font-mono tabular-nums mt-1 leading-none">
               {stats.meterIdIssued}
-            </span>
-          </div>
-          <div className="text-[11px] leading-snug text-slate-400 self-start">
-            {stats.pendingConsumerIds > 0
-              ? `${stats.pendingConsumerIds} pending Account & Tag in Consumers`
-              : `${stats.validated} active with Account & Tag`}
-          </div>
-        </button>
-      </div>
-
-      {/* CLEAR 3-STEP ADMINISTRATIVE WORKFLOW GUIDE */}
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-md">
-        <div className="flex items-center justify-between gap-2 mb-3">
-          <span className="text-[11px] font-extrabold uppercase tracking-wider text-sky-300 flex items-center gap-1.5">
-            <Sparkles className="h-3.5 w-3.5 text-sky-400 shrink-0" />
-            <span>Water Meter Installation &amp; Meter ID Issuance Workflow</span>
-          </span>
-          <span className="text-[11px] text-slate-400 hidden sm:inline">
-            Water Meters issues Meter ID only · Consumers issues Account &amp; Tag #
-          </span>
+            </div>
+            <div className="text-[11px] text-slate-500 mt-1.5 truncate">
+              {stats.pendingConsumerIds > 0
+                ? `${stats.pendingConsumerIds} awaiting Account & Tag`
+                : `${stats.validated} active with Account #`}
+            </div>
+          </button>
         </div>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-          <div className="bg-slate-950 border border-amber-500/30 rounded-xl p-3 flex items-start gap-2.5">
-            <span className="w-6 h-6 rounded-lg bg-amber-500/20 border border-amber-500/40 text-amber-300 font-mono font-black text-xs flex items-center justify-center shrink-0">
-              1
-            </span>
-            <div>
-              <div className="font-bold text-amber-300">Accept &amp; Confirm Schedule</div>
-              <p className="text-[11px] text-slate-400 mt-0.5 leading-snug">
-                When <strong className="text-slate-200">Pending Review</strong>, click{' '}
-                <strong className="text-amber-300">Accept / Update Status</strong> to approve &amp; confirm the installation date.
-              </p>
-            </div>
-          </div>
 
-          <div className="bg-slate-950 border border-emerald-500/30 rounded-xl p-3 flex items-start gap-2.5">
-            <span className="w-6 h-6 rounded-lg bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 font-mono font-black text-xs flex items-center justify-center shrink-0">
-              2
+        {/* COMPACT LINEAR 3-STEP WORKFLOW RAIL */}
+        <div className="border-t border-slate-800 bg-slate-950/60 px-4 py-2.5 flex flex-col xl:flex-row xl:items-center justify-between gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-slate-300">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="font-mono tabular-nums font-bold text-amber-400">01.</span>
+              <span>Accept &amp; confirm schedule</span>
             </span>
-            <div>
-              <div className="font-bold text-emerald-300">Mark Water Meter Installed</div>
-              <p className="text-[11px] text-slate-400 mt-0.5 leading-snug">
-                Update status to <strong className="text-emerald-300">Installed</strong>. This notifies the consumer to wait while their Water Meter ID and service account are processed.
-              </p>
-            </div>
-          </div>
-
-          <div className="bg-slate-950 border border-cyan-500/30 rounded-xl p-3 flex items-start gap-2.5">
-            <span className="w-6 h-6 rounded-lg bg-cyan-500/20 border border-cyan-500/40 text-cyan-300 font-mono font-black text-xs flex items-center justify-center shrink-0">
-              3
+            <ArrowRight className="h-3.5 w-3.5 text-slate-600 hidden sm:inline shrink-0" />
+            <span className="inline-flex items-center gap-1.5">
+              <span className="font-mono tabular-nums font-bold text-emerald-400">02.</span>
+              <span>Mark physical meter installed</span>
             </span>
-            <div>
-              <div className="font-bold text-cyan-300">Issue Water Meter ID Only</div>
-              <p className="text-[11px] text-slate-400 mt-0.5 leading-snug">
-                Click <strong className="text-cyan-300">Issue Water Meter ID</strong> to register the physical Water Meter ID here. Then issue <strong className="text-white">Account # &amp; Meter Tag #</strong> in the <strong className="text-white">Consumers</strong> module.
-              </p>
-            </div>
+            <ArrowRight className="h-3.5 w-3.5 text-slate-600 hidden sm:inline shrink-0" />
+            <span className="inline-flex items-center gap-1.5">
+              <span className="font-mono tabular-nums font-bold text-cyan-400">03.</span>
+              <span>Issue physical Water Meter ID</span>
+            </span>
           </div>
+          <span className="text-[11px] text-slate-400 shrink-0">
+            Account # &amp; Meter Tag # are issued separately in the <strong className="text-slate-200 font-semibold">Consumers</strong> module.
+          </span>
         </div>
       </div>
 
-      {/* SEARCH & STATUS FILTER TOOLBAR */}
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3 shadow-lg">
-        <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
-          <div className="flex-1 max-w-2xl">
-            <SmartSearchBar
-              variant="dark"
-              value={searchQuery}
-              onChange={setSearchQuery}
-              resultCount={filteredRequests.length}
-              totalCount={requests.length}
-              placeholder="Search by consumer name, application #, barangay, phone, water meter ID, meter tag #, or account #..."
-              id="admin-installations-smart-search"
-            />
-          </div>
-          <div className="flex items-center gap-2 text-xs text-slate-400 shrink-0">
-            <Gauge className="h-4 w-4 text-cyan-400 shrink-0" />
-            <span>
-              Water Meter ID unlocks at <strong className="text-emerald-400">Installed</strong>; Account &amp; Tag # are issued in <strong className="text-white">Consumers</strong>.
-            </span>
-          </div>
-        </div>
-
-        {/* Status Filter Tabs */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-          {(
-            [
-              'All',
-              'Pending Review',
-              'Approved',
-              'Scheduled',
-              'Rescheduled',
-              'Installation in Progress',
-              'Installed',
-              'Awaiting Meter ID',
-              'Pending Consumer IDs',
-              'Cancelled',
-            ] as const
-          ).map((tab) => {
-            const isActive = statusFilter === tab;
-            return (
+      {/* UNIFIED SEARCH, FILTER BAR & REQUESTS LEDGER */}
+      <div className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
+        {/* Toolbar */}
+        <div className="p-4 border-b border-slate-800 space-y-3">
+          <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
+            <div className="flex-1 max-w-2xl">
+              <SmartSearchBar
+                variant="dark"
+                value={searchQuery}
+                onChange={setSearchQuery}
+                resultCount={filteredRequests.length}
+                totalCount={requests.length}
+                placeholder="Search by applicant name, application #, barangay, phone, water meter ID, or account #..."
+                id="admin-installations-smart-search"
+              />
+            </div>
+            {(searchQuery || statusFilter !== 'All') && (
               <button
-                key={tab}
                 type="button"
-                onClick={() => setStatusFilter(tab)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 border transition cursor-pointer ${
-                  isActive
-                    ? 'bg-blue-600 text-white border-blue-500 shadow-sm'
-                    : 'bg-slate-950 text-slate-300 border-slate-800 hover:bg-slate-800 hover:text-white'
-                }`}
+                onClick={() => {
+                  setSearchQuery('');
+                  setStatusFilter('All');
+                }}
+                className="px-3 py-2 text-xs font-semibold text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg transition cursor-pointer whitespace-nowrap shrink-0 self-start lg:self-auto"
               >
-                {tab}
+                Clear Filters
               </button>
-            );
-          })}
-        </div>
-      </div>
+            )}
+          </div>
 
-      {/* INSTALLATION REQUESTS TABLE */}
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
+          {/* Segmented Status Filter Bar */}
+          <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
+            {(
+              [
+                'All',
+                'Pending Review',
+                'Approved',
+                'Scheduled',
+                'Rescheduled',
+                'Installation in Progress',
+                'Installed',
+                'Awaiting Meter ID',
+                'Pending Consumer IDs',
+                'Cancelled',
+              ] as const
+            ).map((tab) => {
+              const isActive = statusFilter === tab;
+              return (
+                <button
+                  key={tab}
+                  type="button"
+                  onClick={() => setStatusFilter(tab)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition cursor-pointer ${
+                    isActive
+                      ? 'bg-blue-600 text-white shadow-xs'
+                      : 'text-slate-400 hover:text-white hover:bg-slate-800/80'
+                  }`}
+                >
+                  {tab === 'Installation in Progress' ? 'In Progress' : tab}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* High-Clarity Requests Table (Clean Horizontal Dividers) */}
         <div className="overflow-x-auto">
           <table className="min-w-full text-xs text-left border-collapse">
-            <thead className="bg-slate-950 text-slate-300 font-extrabold uppercase text-[10px] tracking-wider border-b border-slate-800">
+            <thead className="bg-slate-950/75 text-slate-400 font-semibold border-b border-slate-800">
               <tr>
-                <th className="px-4 py-3.5 border-r border-slate-800/80 whitespace-nowrap">
-                  Application # &amp; Submitted
-                </th>
-                <th className="px-4 py-3.5 border-r border-slate-800/80">Consumer &amp; Contact</th>
-                <th className="px-4 py-3.5 border-r border-slate-800/80">Address / Barangay</th>
-                <th className="px-4 py-3.5 border-r border-slate-800/80 whitespace-nowrap">
-                  Installation Schedule
-                </th>
-                <th className="px-4 py-3.5 border-r border-slate-800/80 text-center whitespace-nowrap">
-                  Installation Status
-                </th>
-                <th className="px-4 py-3.5 border-r border-slate-800/80">
-                  Water Meter ID &amp; Consumer Status
-                </th>
-                <th className="px-4 py-3.5 border-r border-slate-800/80">Administrator Remarks</th>
-                <th className="px-4 py-3.5 text-right whitespace-nowrap">Actions</th>
+                <th className="px-4 py-3 whitespace-nowrap">Application</th>
+                <th className="px-4 py-3">Applicant &amp; Contact</th>
+                <th className="px-4 py-3">Premises / Barangay</th>
+                <th className="px-4 py-3 whitespace-nowrap">Schedule</th>
+                <th className="px-4 py-3 whitespace-nowrap">Status &amp; Next Step</th>
+                <th className="px-4 py-3">Water Meter ID &amp; Account</th>
+                <th className="px-4 py-3">Remarks</th>
+                <th className="px-4 py-3 text-right whitespace-nowrap">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800/80 text-slate-200 bg-slate-900">
+            <tbody className="divide-y divide-slate-800/75 text-slate-200">
               {paginatedRequests.map((req) => {
                 const isInstalled = req.status === 'Installed';
                 const hasMeterId = Boolean(req.meterSerialNumber && req.meterSerialNumber.trim());
@@ -701,200 +663,153 @@ export const WaterMeterInstallationsManager: React.FC<WaterMeterInstallationsMan
                     title="Click row to open complete installation & applicant details"
                     className={`transition cursor-pointer ${
                       isUnreadAlert
-                        ? 'bg-sky-950/25 hover:bg-sky-950/40'
-                        : isInstalled && !isValidated
-                        ? 'bg-cyan-950/15 hover:bg-cyan-950/30'
-                        : 'hover:bg-slate-800/70'
+                        ? 'bg-sky-950/20 hover:bg-sky-950/35'
+                        : 'hover:bg-slate-800/45'
                     }`}
                   >
-                    {/* Application # & Submission Date */}
-                    <td className="px-4 py-3.5 border-r border-slate-800/80 align-top">
-                      <div className="flex items-center gap-1.5">
-                        {isUnreadAlert && (
-                          <span
-                            className="w-2 h-2 rounded-full bg-sky-400 shrink-0"
-                            title="New / Unread Installation Request"
-                          />
-                        )}
-                        <span className="font-mono tabular-nums font-bold text-cyan-300 whitespace-nowrap">
+                    {/* Application # & Submitted */}
+                    <td className="px-4 py-3.5 align-top whitespace-nowrap">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono tabular-nums font-semibold text-sky-300">
                           {req.applicationNumber}
                         </span>
+                        {isUnreadAlert && (
+                          <span className="text-[11px] font-semibold text-amber-300">New</span>
+                        )}
                       </div>
-                      <div className="text-[11px] text-slate-400 font-mono tabular-nums mt-1">
-                        Submitted: {submittedDisplay}
+                      <div className="text-[11px] text-slate-500 font-mono tabular-nums mt-0.5">
+                        {submittedDisplay}
                       </div>
                     </td>
 
-                    {/* Consumer & Contact */}
-                    <td className="px-4 py-3.5 border-r border-slate-800/80 align-top min-w-[180px]">
-                      <div className="font-bold text-white flex items-center gap-1.5 flex-wrap">
-                        <span>{req.consumerName}</span>
-                        <span
-                          className={`px-1.5 py-0.5 text-[9px] font-black uppercase rounded border ${
-                            req.consumerType === 'Commercial'
-                              ? 'bg-purple-950/80 text-purple-300 border-purple-800/80'
-                              : 'bg-emerald-950/80 text-emerald-300 border-emerald-800/80'
-                          }`}
-                        >
-                          {req.consumerType || 'Residential'}
+                    {/* Applicant & Contact */}
+                    <td className="px-4 py-3.5 align-top min-w-[185px]">
+                      <div className="flex items-baseline gap-1.5 flex-wrap">
+                        <span className="font-semibold text-white">{req.consumerName}</span>
+                        <span className="text-[11px] text-slate-400">
+                          · {req.consumerType || 'Residential'}
                         </span>
                       </div>
-                      <div className="text-[11px] text-slate-400 font-mono tabular-nums mt-1 flex items-center gap-1">
-                        <Phone className="h-3 w-3 text-slate-500 shrink-0" />
-                        <span>{req.contactNumber || 'N/A'}</span>
+                      <div className="text-[11px] text-slate-400 font-mono tabular-nums mt-0.5">
+                        {req.contactNumber || 'No contact'}
                       </div>
                       {req.consumerEmail && (
-                        <div className="text-[11px] text-slate-400 truncate max-w-[200px] mt-0.5">
+                        <div className="text-[11px] text-slate-500 truncate max-w-[200px]">
                           {req.consumerEmail}
                         </div>
                       )}
                     </td>
 
                     {/* Address / Barangay */}
-                    <td className="px-4 py-3.5 border-r border-slate-800/80 align-top min-w-[190px]">
-                      <div className="text-slate-200 font-medium leading-snug">{req.address}</div>
-                      <div className="text-[11px] text-sky-400 font-semibold mt-0.5">
+                    <td className="px-4 py-3.5 align-top min-w-[180px]">
+                      <div className="text-slate-200 leading-snug">{req.address}</div>
+                      <div className="text-[11px] text-slate-400 mt-0.5">
                         Brgy. {req.barangay || 'Tagoloan'}
                         {req.sitioZone ? ` · ${req.sitioZone}` : ''}
                       </div>
                     </td>
 
-                    {/* Requested & Confirmed Schedule */}
-                    <td className="px-4 py-3.5 border-r border-slate-800/80 align-top whitespace-nowrap">
-                      <div className="text-[11px] text-slate-400">
-                        Requested:{' '}
-                        <strong className="font-mono tabular-nums text-slate-200">
+                    {/* Schedule */}
+                    <td className="px-4 py-3.5 align-top whitespace-nowrap space-y-0.5 text-[11px]">
+                      <div className="text-slate-400">
+                        Pref:{' '}
+                        <span className="font-mono tabular-nums text-slate-200">
                           {formatInstallationDateDisplay(req.preferredInstallationDate)}
-                        </strong>
-                      </div>
-                      {req.confirmedInstallationDate ? (
-                        <div className="text-[11px] text-sky-300 mt-1">
-                          Confirmed:{' '}
-                          <strong className="font-mono tabular-nums text-white">
-                            {formatInstallationDateDisplay(req.confirmedInstallationDate)}
-                          </strong>
-                        </div>
-                      ) : (
-                        <div className="text-[11px] text-slate-500 mt-1">
-                          Confirmed: Not yet set
-                        </div>
-                      )}
-                      {req.completionDate && (
-                        <div className="text-[11px] text-emerald-400 mt-1">
-                          Completed:{' '}
-                          <strong className="font-mono tabular-nums">
-                            {formatInstallationDateDisplay(req.completionDate)}
-                          </strong>
-                        </div>
-                      )}
-                    </td>
-
-                    {/* Installation Status */}
-                    <td className="px-4 py-3.5 border-r border-slate-800/80 align-top text-center">
-                      <div className="inline-flex flex-col items-center gap-1">
-                        <span
-                          className={`inline-flex items-center px-2.5 py-1 rounded-lg text-[10px] font-extrabold uppercase tracking-wider border whitespace-nowrap ${getStatusBadgeClasses(
-                            req.status
-                          )}`}
-                        >
-                          {req.status}
                         </span>
-                        {req.status === 'Pending Review' && (
-                          <span className="text-[10px] font-bold text-amber-300/90 whitespace-nowrap">
-                            Step 1: Accept / Update Status
+                      </div>
+                      <div className={req.confirmedInstallationDate ? 'text-sky-300' : 'text-slate-500'}>
+                        Conf:{' '}
+                        <span className="font-mono tabular-nums">
+                          {req.confirmedInstallationDate
+                            ? formatInstallationDateDisplay(req.confirmedInstallationDate)
+                            : 'Not set'}
+                        </span>
+                      </div>
+                      {req.completionDate && (
+                        <div className="text-emerald-400">
+                          Done:{' '}
+                          <span className="font-mono tabular-nums">
+                            {formatInstallationDateDisplay(req.completionDate)}
                           </span>
-                        )}
-                        {['Approved', 'Scheduled', 'Rescheduled', 'Installation in Progress'].includes(req.status) && (
-                          <span className="text-[10px] font-bold text-emerald-300/90 whitespace-nowrap">
-                            Step 2: Mark Installed
-                          </span>
-                        )}
-                        {isInstalled && !hasMeterId && (
-                          <span className="text-[10px] font-bold text-cyan-300 whitespace-nowrap">
-                            Step 3: Issue Water Meter ID
-                          </span>
-                        )}
-                        {isInstalled && hasMeterId && !isValidated && (
-                          <span className="text-[10px] font-bold text-amber-300 whitespace-nowrap">
-                            Ready for Consumers Module
-                          </span>
-                        )}
+                        </div>
+                      )}
+                    </td>
+
+                    {/* Status & Next Step (Zero-Pill Typography) */}
+                    <td className="px-4 py-3.5 align-top whitespace-nowrap">
+                      <div className={`font-semibold ${getStatusTextClass(req.status)}`}>
+                        {req.status}
+                      </div>
+                      <div className="text-[11px] text-slate-400 mt-0.5">
+                        {req.status === 'Pending Review' && 'Step 1 · Confirm schedule'}
+                        {['Approved', 'Scheduled', 'Rescheduled', 'Installation in Progress'].includes(req.status) &&
+                          'Step 2 · Mark installed'}
+                        {isInstalled && !hasMeterId && 'Step 3 · Issue Meter ID'}
+                        {isInstalled && hasMeterId && !isValidated && 'Next · Consumers IDs'}
+                        {isValidated && 'Completed'}
+                        {req.status === 'Cancelled' && 'Closed'}
                       </div>
                     </td>
 
-                    {/* Water Meter ID & Consumer Validation Status */}
-                    <td className="px-4 py-3.5 border-r border-slate-800/80 align-top min-w-[210px]">
+                    {/* Water Meter ID & Validation */}
+                    <td className="px-4 py-3.5 align-top min-w-[195px]">
                       {isValidated ? (
                         <div className="space-y-0.5 text-[11px]">
-                          <div className="inline-flex items-center gap-1 text-emerald-400 font-bold uppercase text-[10px]">
+                          <div className="text-emerald-400 font-semibold flex items-center gap-1">
                             <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
                             <span>Validated &amp; Active</span>
                           </div>
                           {req.meterSerialNumber && (
-                            <div className="text-slate-300 font-mono tabular-nums">
-                              Water Meter ID: <strong className="text-amber-300">{req.meterSerialNumber}</strong>
+                            <div className="font-mono tabular-nums text-amber-300 font-medium">
+                              {req.meterSerialNumber}
                             </div>
                           )}
-                          <div className="text-slate-300 font-mono tabular-nums text-[10px]">
-                            Account: <strong className="text-sky-400">#{req.assignedAccountNumber}</strong>
-                            {req.assignedMeterTagNumber ? (
-                              <> · Tag: <strong className="text-white">#{req.assignedMeterTagNumber}</strong></>
-                            ) : null}
+                          <div className="font-mono tabular-nums text-slate-400">
+                            #{req.assignedAccountNumber}
+                            {req.assignedMeterTagNumber ? ` · Tag #${req.assignedMeterTagNumber}` : ''}
                           </div>
                         </div>
                       ) : isInstalled && hasMeterId ? (
-                        <div className="space-y-1 text-[11px]">
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/40 text-[10px] font-bold uppercase whitespace-nowrap">
-                            <CheckCircle2 className="h-3 w-3 shrink-0" />
-                            <span>Water Meter ID Issued</span>
-                          </span>
-                          <div className="text-slate-200 font-mono tabular-nums">
-                            Meter ID: <strong className="text-amber-300">{req.meterSerialNumber}</strong>
+                        <div className="space-y-0.5 text-[11px]">
+                          <div className="font-mono tabular-nums font-semibold text-amber-300">
+                            {req.meterSerialNumber}
                           </div>
-                          <p className="text-[10px] text-slate-400 leading-snug">
-                            Issue Account # &amp; Meter Tag # in Consumers module.
-                          </p>
+                          <div className="text-emerald-400 font-medium">Meter ID issued</div>
+                          <div className="text-slate-500">Pending Account &amp; Tag</div>
                         </div>
                       ) : isInstalled ? (
-                        <div className="space-y-1">
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/40 text-[10px] font-bold uppercase whitespace-nowrap">
-                            <Sparkles className="h-3 w-3 shrink-0" />
-                            <span>Awaiting Water Meter ID</span>
-                          </span>
-                          <p className="text-[11px] text-slate-300 leading-snug">
-                            Meter installed. Issue physical Water Meter ID here first.
-                          </p>
+                        <div className="space-y-0.5 text-[11px]">
+                          <div className="text-cyan-300 font-semibold">Awaiting Water Meter ID</div>
+                          <div className="text-slate-400">Ready to register hardware</div>
                         </div>
                       ) : (
-                        <div className="space-y-1 text-[11px] text-slate-400">
-                          <span className="inline-flex items-center gap-1 text-slate-400 font-semibold">
-                            <Lock className="h-3 w-3 text-slate-500 shrink-0" />
+                        <div className="space-y-0.5 text-[11px] text-slate-500">
+                          <div className="inline-flex items-center gap-1 font-medium text-slate-400">
+                            <Lock className="h-3 w-3 shrink-0" />
                             <span>Locked until Installed</span>
-                          </span>
-                          <p className="text-[10px] text-slate-500 leading-snug">
-                            Update status to &ldquo;Installed&rdquo; first to issue Water Meter ID.
-                          </p>
+                          </div>
+                          <div>Confirm physical mount first</div>
                         </div>
                       )}
                     </td>
 
-                    {/* Administrator Remarks */}
-                    <td className="px-4 py-3.5 border-r border-slate-800/80 align-top max-w-[220px]">
+                    {/* Remarks */}
+                    <td className="px-4 py-3.5 align-top max-w-[190px]">
                       {req.adminRemarks ? (
-                        <p className="text-[11px] text-slate-200 line-clamp-2 leading-snug">
+                        <p className="text-[11px] text-slate-300 line-clamp-2 leading-snug">
                           {req.adminRemarks}
                         </p>
                       ) : req.consumerRemarks ? (
                         <p className="text-[11px] text-slate-400 italic line-clamp-2 leading-snug">
-                          Applicant note: &ldquo;{req.consumerRemarks}&rdquo;
+                          &ldquo;{req.consumerRemarks}&rdquo;
                         </p>
                       ) : (
-                        <span className="text-[11px] text-slate-500">—</span>
+                        <span className="text-[11px] text-slate-600">—</span>
                       )}
                     </td>
 
                     {/* Actions */}
-                    <td className="px-4 py-3.5 align-top text-right">
+                    <td className="px-4 py-3.5 align-top text-right whitespace-nowrap">
                       <div className="flex flex-col sm:flex-row items-end sm:items-center justify-end gap-1.5">
                         <button
                           type="button"
@@ -902,24 +817,24 @@ export const WaterMeterInstallationsManager: React.FC<WaterMeterInstallationsMan
                             e.stopPropagation();
                             openReviewModal(req);
                           }}
-                          className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition cursor-pointer flex items-center gap-1.5 ${
+                          className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition cursor-pointer inline-flex items-center gap-1.5 ${
                             req.status === 'Pending Review'
-                              ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-sm'
+                              ? 'bg-amber-500 hover:bg-amber-400 text-slate-950'
                               : ['Approved', 'Scheduled', 'Rescheduled', 'Installation in Progress'].includes(
                                   req.status
                                 )
-                              ? 'bg-blue-600 hover:bg-blue-500 text-white shadow-sm'
-                              : 'bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100'
+                              ? 'bg-blue-600 hover:bg-blue-500 text-white'
+                              : 'bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200'
                           }`}
                         >
                           <RefreshCw className="h-3 w-3 shrink-0" />
                           <span>
                             {req.status === 'Pending Review'
-                              ? 'Accept / Update Status'
+                              ? 'Accept / Schedule'
                               : ['Approved', 'Scheduled', 'Rescheduled', 'Installation in Progress'].includes(
                                   req.status
                                 )
-                              ? 'Update Status / Mark Installed'
+                              ? 'Mark Installed'
                               : 'Update Status'}
                           </span>
                         </button>
@@ -932,10 +847,10 @@ export const WaterMeterInstallationsManager: React.FC<WaterMeterInstallationsMan
                                 e.stopPropagation();
                                 openValidationModal(req);
                               }}
-                              className="px-3 py-1.5 rounded-xl bg-emerald-950/80 hover:bg-emerald-900/80 border border-emerald-700/60 text-emerald-300 text-xs font-bold whitespace-nowrap shrink-0 transition cursor-pointer flex items-center gap-1"
+                              className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-emerald-300 text-xs font-semibold whitespace-nowrap shrink-0 transition cursor-pointer inline-flex items-center gap-1"
                             >
-                              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                              <span>{isValidated ? 'Meter ID Details' : 'Edit Meter ID'}</span>
+                              <Gauge className="h-3.5 w-3.5 shrink-0" />
+                              <span>{isValidated ? 'Meter ID' : 'Edit ID'}</span>
                             </button>
                             {!isValidated && onOpenConsumerForRequest && (
                               <button
@@ -944,11 +859,11 @@ export const WaterMeterInstallationsManager: React.FC<WaterMeterInstallationsMan
                                   e.stopPropagation();
                                   onOpenConsumerForRequest(req);
                                 }}
-                                className="px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold whitespace-nowrap shrink-0 transition cursor-pointer flex items-center gap-1 shadow-sm"
+                                className="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold whitespace-nowrap shrink-0 transition cursor-pointer inline-flex items-center gap-1"
                                 title="Open Consumer profile in Consumers module to issue Account Number & Meter Tag Number"
                               >
                                 <UserCheck className="h-3.5 w-3.5 shrink-0" />
-                                <span>Issue IDs in Consumers</span>
+                                <span>Issue IDs</span>
                               </button>
                             )}
                           </>
@@ -962,13 +877,13 @@ export const WaterMeterInstallationsManager: React.FC<WaterMeterInstallationsMan
                             }}
                             title={
                               isInstalled
-                                ? 'Register physical Water Meter ID in Water Meters inventory (Account # and Meter Tag # are issued separately in Consumers module)'
+                                ? 'Register physical Water Meter ID in Water Meters inventory'
                                 : 'Locked: Update installation status to Installed first before issuing Water Meter ID'
                             }
-                            className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition flex items-center gap-1 ${
+                            className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition inline-flex items-center gap-1 ${
                               isInstalled
-                                ? 'bg-cyan-600 hover:bg-cyan-500 text-white shadow-md cursor-pointer'
-                                : 'bg-slate-950 border border-slate-800 text-slate-500 cursor-not-allowed opacity-70'
+                                ? 'bg-cyan-600 hover:bg-cyan-500 text-white cursor-pointer'
+                                : 'bg-slate-950 border border-slate-800 text-slate-500 cursor-not-allowed'
                             }`}
                           >
                             {isInstalled ? (
@@ -976,7 +891,7 @@ export const WaterMeterInstallationsManager: React.FC<WaterMeterInstallationsMan
                             ) : (
                               <Lock className="h-3 w-3 shrink-0" />
                             )}
-                            <span>Issue Water Meter ID</span>
+                            <span>Issue Meter ID</span>
                           </button>
                         )}
                       </div>
@@ -989,11 +904,11 @@ export const WaterMeterInstallationsManager: React.FC<WaterMeterInstallationsMan
                 <tr>
                   <td colSpan={8} className="px-6 py-14 text-center text-slate-400">
                     <Wrench className="h-8 w-8 mx-auto mb-2.5 text-slate-600" />
-                    <div className="text-sm font-bold text-slate-300">
+                    <div className="text-sm font-semibold text-slate-200">
                       No water meter installation requests match your current filter.
                     </div>
                     <p className="text-xs text-slate-500 mt-1">
-                      Newly registered consumers without an existing water meter will appear here when they submit an installation schedule request.
+                      Newly registered consumers without an existing water meter appear here once they request installation.
                     </p>
                   </td>
                 </tr>

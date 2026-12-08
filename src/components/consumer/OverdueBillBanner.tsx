@@ -26,7 +26,7 @@ import {
   getNormalizedBillingPeriodKey,
   getReadingEffectiveBillAmount,
 } from '../../utils/tariffCalculator';
-import { formatOdometerReading } from '../../utils/odometer';
+import { formatOdometerReading, resolveReadingOdometer } from '../../utils/odometer';
 import { safeStorageGetItem, safeStorageSetStructured } from '../../services/storageSafe';
 
 export const OVERDUE_BANNER_STORAGE_KEY = 'twd_live_v4_overdue_banner_state';
@@ -85,7 +85,8 @@ export const OverdueBillBanner: React.FC<OverdueBillBannerProps> = ({
   const incMap = computeAccountBillIncrementalMap(
     rawFilteredOverdue,
     consumerRecord?.accountNumber,
-    consumerRecord?.consumerType
+    consumerRecord?.consumerType,
+    consumerRecord?.meterNumber
   );
 
   const effectiveOverdueBills = rawFilteredOverdue.filter((b) => {
@@ -134,6 +135,7 @@ export const OverdueBillBanner: React.FC<OverdueBillBannerProps> = ({
   const isMinimized = bannerMode === 'minimized';
 
   const primaryBill = effectiveOverdueBills[0];
+  const primaryOdo = resolveReadingOdometer(primaryBill);
   const primarySt = getCanonicalBillSettlement(primaryBill, consumerRecord.consumerType);
   const primaryInc = incMap.get(String(primaryBill.id));
   const grossCost = primaryInc ? primaryInc.ownCycleGross : primarySt.grossTotal;
@@ -494,7 +496,7 @@ export const OverdueBillBanner: React.FC<OverdueBillBannerProps> = ({
           </h3>
 
           <p className="text-sm text-slate-200 leading-[1.6] max-w-3xl">
-            Your water statement for <strong>{primaryBill.billingPeriod}</strong> ({primaryBill.consumption} m³) was due on <strong>{formattedDueDate}</strong>. Upload a photo of your cashier receipt or settle online to clear this notice.
+            Your water statement for <strong>{primaryBill.billingPeriod}</strong> ({primaryOdo.consumption} m³) was due on <strong>{formattedDueDate}</strong>. Upload a photo of your cashier receipt or settle online to clear this notice.
           </p>
 
           <div className="rounded-xl bg-slate-950/75 border border-slate-800 px-4 py-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-300">
@@ -552,10 +554,10 @@ export const OverdueBillBanner: React.FC<OverdueBillBannerProps> = ({
             <div className="bg-slate-900 p-3.5 rounded-xl border border-slate-800">
               <span className="text-xs text-slate-400 block">Billed Consumption</span>
               <span className="text-base font-bold font-mono tabular-nums text-white mt-0.5 block">
-                {primaryBill.consumption} m³
+                {primaryOdo.consumption} m³
               </span>
               <span className="text-[11px] text-slate-400 font-mono tabular-nums">
-                Dial {formatOdometerReading(primaryBill.previousReading)} → {formatOdometerReading(primaryBill.presentReading ?? primaryBill.currentReading)}
+                Dial {formatOdometerReading(primaryOdo.previousReading)} → {formatOdometerReading(primaryOdo.presentReading)}
               </span>
             </div>
 

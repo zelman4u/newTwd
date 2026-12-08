@@ -5,7 +5,6 @@
 
 import React, { useState, useEffect, useMemo } from 'react';
 import {
-  UserCheck,
   AlertCircle,
   ArrowLeft,
   Waves,
@@ -17,13 +16,8 @@ import {
   XCircle,
   Lock,
   Phone,
-  Gauge,
   Calendar,
-  FileText,
-  Info,
   Wrench,
-  X,
-  MapPin,
 } from 'lucide-react';
 import { mockDb } from '../mockDb';
 import { User, Consumer, Barangay } from '../types';
@@ -46,6 +40,22 @@ interface RegistrationPageProps {
 export default function RegistrationPage({ onBackToHome, onNavigateToLogin }: RegistrationPageProps) {
   const { showLoading, hideLoading } = useLoading();
   const toast = useToast();
+
+  // 3D Mouse Parallax & Float Interaction (matching UnifiedLogin)
+  const [mousePos, setMousePos] = useState({ x: 0, y: 0 });
+  const [bgImgSrc, setBgImgSrc] = useState(OFFICIAL_LOGO_URL);
+  const [bgImgLoaded, setBgImgLoaded] = useState(false);
+
+  const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    const { innerWidth, innerHeight } = window;
+    const x = (e.clientX / innerWidth - 0.5) * 2;
+    const y = (e.clientY / innerHeight - 0.5) * 2;
+    setMousePos({ x, y });
+  };
+
+  const handleMouseLeave = () => {
+    setMousePos({ x: 0, y: 0 });
+  };
 
   // Consumer Form State
   const [fullName, setFullName] = useState('');
@@ -80,7 +90,6 @@ export default function RegistrationPage({ onBackToHome, onNavigateToLogin }: Re
   });
   const [installationRemarks, setInstallationRemarks] = useState('');
   const [isScheduleModalOpen, setIsScheduleModalOpen] = useState(false);
-  const [isEditingSchedule, setIsEditingSchedule] = useState(false);
   const [scheduleModalError, setScheduleModalError] = useState<string | null>(null);
 
   const minSelectableDate = useMemo(() => new Date().toISOString().split('T')[0], []);
@@ -489,7 +498,6 @@ export default function RegistrationPage({ onBackToHome, onNavigateToLogin }: Re
       return;
     }
 
-    // Always pop up the water meter installation modal upon clicking save on the registration form
     setScheduleModalError(null);
     setIsScheduleModalOpen(true);
   };
@@ -498,12 +506,10 @@ export default function RegistrationPage({ onBackToHome, onNavigateToLogin }: Re
     if (!hasExistingMeter && scheduleOption === 'now') {
       if (!preferredInstallationDate) {
         setScheduleModalError('Please select your preferred water meter installation date.');
-        setIsEditingSchedule(true);
         return;
       }
       if (preferredInstallationDate < minSelectableDate) {
         setScheduleModalError('Preferred installation date cannot be earlier than today.');
-        setIsEditingSchedule(true);
         return;
       }
     }
@@ -513,79 +519,84 @@ export default function RegistrationPage({ onBackToHome, onNavigateToLogin }: Re
     executeRegistration();
   };
 
-  const handleScheduleLaterFromModal = () => {
-    setScheduleOption('later');
-    setScheduleModalError(null);
-    setIsScheduleModalOpen(false);
-    toast.info(
-      'Installation Schedule Postponed',
-      'Your registration will proceed with status "Installation Not Scheduled". Click "Complete Registration" to finalize.'
-    );
-  };
-
-  const handleConfirmScheduleOnly = () => {
-    if (!preferredInstallationDate) {
-      setScheduleModalError('Please select a preferred installation date.');
-      return;
-    }
-    if (preferredInstallationDate < minSelectableDate) {
-      setScheduleModalError('Preferred installation date cannot be earlier than today.');
-      return;
-    }
-    setScheduleOption('now');
-    setScheduleModalError(null);
-    setIsScheduleModalOpen(false);
-    toast.info(
-      'Installation Schedule Saved',
-      `Preferred date set to ${formatInstallationDateDisplay(preferredInstallationDate)}. Click "Complete Registration & Submit Installation Request" to finalize.`
-    );
-  };
-
-  const computedPreviewAddress = sitioZone.trim() && barangay.trim()
-    ? `${sitioZone.trim()}, ${barangay.trim()}, Tagoloan, Misamis Oriental`
-    : barangay.trim()
-      ? `${barangay.trim()}, Tagoloan, Misamis Oriental`
-      : 'Complete Barangay & Sitio/Zone above';
+  const computedPreviewAddress =
+    sitioZone.trim() && barangay.trim()
+      ? `${sitioZone.trim()}, ${barangay.trim()}, Tagoloan, Misamis Oriental`
+      : barangay.trim()
+        ? `${barangay.trim()}, Tagoloan, Misamis Oriental`
+        : 'Address pending';
 
   return (
-    <div className="min-h-screen bg-slate-950 flex flex-col justify-center items-center p-3 sm:p-4 text-slate-100 relative">
-      {/* Dynamic Background Image */}
-      <div className="fixed inset-0 pointer-events-none overflow-hidden z-0">
-        <img
-          src="https://lh3.googleusercontent.com/d/1R8aOCfamLWF4BN_r3Nk02-6juOR6Zqjg"
-          alt="Tagoloan Water District Background"
-          referrerPolicy="no-referrer"
-          onError={(e) => {
-            (e.target as HTMLImageElement).src = 'https://drive.google.com/thumbnail?id=1R8aOCfamLWF4BN_r3Nk02-6juOR6Zqjg&sz=w2000';
+    <div
+      className="relative min-h-dvh md:h-dvh w-full overflow-x-hidden overflow-y-auto md:overflow-hidden flex flex-col justify-center items-center px-3 py-4 sm:px-6 bg-slate-950 text-slate-100"
+      onMouseMove={handleMouseMove}
+      onMouseLeave={handleMouseLeave}
+    >
+      {/* Dynamic 3D Parallax Background (matching Login Page) */}
+      <div
+        className="fixed inset-0 pointer-events-none overflow-hidden z-0"
+        style={{ perspective: '1000px' }}
+      >
+        <div
+          className="absolute -inset-[6%] w-[112%] h-[112%] transition-transform duration-500 ease-out animate-float-bg"
+          style={{
+            transform: `perspective(1000px) rotateX(${mousePos.y * -4}deg) rotateY(${mousePos.x * 5}deg) scale(1.05)`,
+            transformStyle: 'preserve-3d',
           }}
-          className="w-full h-full object-cover object-center filter brightness-[0.25] contrast-[1.1] scale-105"
-        />
-        <div className="absolute inset-0 bg-slate-950/80"></div>
+        >
+          <img
+            src={bgImgSrc}
+            alt="Tagoloan Water District Background"
+            referrerPolicy="no-referrer"
+            onLoad={() => setBgImgLoaded(true)}
+            onError={() => {
+              setBgImgSrc('https://drive.google.com/thumbnail?id=1R8aOCfamLWF4BN_r3Nk02-6juOR6Zqjg&sz=w2000');
+            }}
+            className={`w-full h-full object-cover object-center transition-all duration-1000 ${
+              bgImgLoaded ? 'opacity-85 filter brightness-[0.7] contrast-[1.05]' : 'opacity-0'
+            }`}
+          />
+          <div className="absolute inset-0 bg-slate-950/60"></div>
+          <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/40 to-slate-950/70"></div>
+        </div>
       </div>
 
-      <div className="w-full max-w-2xl space-y-3 z-10 my-4">
-        {/* Top bar back button */}
-        <div className="flex items-center justify-between">
+      {/* Floating Ambient Orbs */}
+      <div className="fixed top-12 right-16 h-72 w-72 bg-blue-500/10 rounded-full blur-3xl animate-float-orb pointer-events-none"></div>
+      <div
+        className="fixed bottom-12 left-16 h-80 w-80 bg-cyan-500/10 rounded-full blur-3xl animate-float-orb pointer-events-none"
+        style={{ animationDelay: '-4s' }}
+      ></div>
+
+      {/* Centered Non-Scrollable Registration Container */}
+      <div className="relative z-10 w-full max-w-2xl space-y-3 my-auto">
+        {/* Compact Top Navigation Strip */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <button
+            type="button"
             onClick={onBackToHome}
-            className="inline-flex items-center space-x-1.5 text-slate-300 hover:text-white text-xs font-bold transition px-3 py-1.5 rounded-xl bg-slate-900/80 backdrop-blur-md border border-slate-800 hover:border-slate-700 cursor-pointer whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 text-slate-200 hover:text-white text-xs font-medium transition px-3 py-1.5 rounded-xl bg-slate-900/80 backdrop-blur-md border border-white/15 hover:border-white/30 shadow-lg cursor-pointer whitespace-nowrap shrink-0"
           >
-            <ArrowLeft className="h-3.5 w-3.5 text-blue-400" />
-            <span>Return to Homepage</span>
+            <ArrowLeft className="h-3.5 w-3.5 text-sky-400" />
+            <span>Back to homepage</span>
           </button>
 
           <button
+            type="button"
             onClick={onNavigateToLogin}
-            className="text-xs text-blue-400 font-bold hover:underline cursor-pointer whitespace-nowrap shrink-0"
+            className="text-xs text-sky-400 hover:text-sky-300 font-medium transition px-3 py-1.5 rounded-xl bg-slate-900/70 backdrop-blur-md border border-white/10 hover:border-sky-400/40 cursor-pointer whitespace-nowrap shrink-0"
           >
-            Already have an account? Login
+            Already have an account? Sign In
           </button>
         </div>
 
         {!isSuccessModal ? (
-          <div className="bg-slate-900/90 backdrop-blur-xl border border-slate-800/80 shadow-2xl rounded-3xl overflow-hidden">
-            <div className="bg-gradient-to-r from-blue-900/80 via-slate-900 to-indigo-900/80 p-5 sm:p-6 text-center border-b border-slate-800 flex flex-col items-center">
-              <div className="h-14 w-14 rounded-2xl bg-slate-900 border border-slate-700/80 p-1.5 flex items-center justify-center mb-2 shadow-lg overflow-hidden">
+          <div className="bg-slate-900/90 backdrop-blur-2xl border border-white/15 shadow-[0_25px_60px_-15px_rgba(0,0,0,0.9)] rounded-2xl overflow-hidden relative ring-1 ring-blue-500/15">
+            <div className="absolute top-0 left-0 right-0 h-[2px] bg-gradient-to-r from-transparent via-sky-400/60 to-transparent" />
+
+            {/* Compact Institutional Header */}
+            <div className="px-5 py-4 sm:px-6 border-b border-slate-800/90 flex items-center gap-3.5">
+              <div className="h-11 w-11 rounded-xl bg-slate-950 border border-slate-700/80 p-1 flex items-center justify-center shrink-0">
                 <img
                   src={OFFICIAL_LOGO_URL}
                   alt="Tagoloan Water District Logo"
@@ -595,412 +606,402 @@ export default function RegistrationPage({ onBackToHome, onNavigateToLogin }: Re
                   }}
                 />
               </div>
-              <h1 className="text-xl sm:text-2xl font-black text-white tracking-tight">
-                Consumer Account Registration
-              </h1>
-              <p className="text-xs text-slate-300 mt-1 max-w-lg mx-auto">
-                Register your Tagoloan water service application, schedule a new water meter installation if needed, and manage your account online.
-              </p>
+              <div className="min-w-0">
+                <h1 className="text-lg sm:text-xl font-bold text-white tracking-tight leading-tight">
+                  Create Consumer Account
+                </h1>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Tagoloan Water District · Fill in your details, then set your water meter in the next step.
+                </p>
+              </div>
             </div>
 
-            <div className="p-5 sm:p-6 space-y-4">
-              <form onSubmit={handleRegister} className="space-y-4">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {/* Account Holder Name */}
-                  <div className="space-y-1 text-left sm:col-span-2">
-                    <label className="block text-[9px] font-black text-slate-300 uppercase tracking-wider">
-                      Full Account Holder Name <span className="text-red-400">*</span>
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      placeholder="e.g. Juan Dela Cruz"
-                      value={fullName}
-                      onChange={(e) => setFullName(e.target.value)}
-                      className="w-full bg-slate-950/90 border border-slate-700/80 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 rounded-xl py-2 px-3 text-xs text-slate-200 placeholder-slate-500 focus:outline-none"
-                    />
-                  </div>
+            <form onSubmit={handleRegister} className="p-5 sm:px-6 sm:py-5 space-y-3.5">
+              {/* Row 1: Full Name & Email */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div className="space-y-1">
+                  <label htmlFor="reg-fullname" className="block text-xs font-medium text-slate-300">
+                    Full Name <span className="text-rose-400">*</span>
+                  </label>
+                  <input
+                    id="reg-fullname"
+                    type="text"
+                    required
+                    placeholder="e.g. Juan Dela Cruz"
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    className="w-full bg-slate-950/85 border border-slate-700/80 focus:border-sky-500 focus:ring-1 focus:ring-sky-500 rounded-xl py-2 px-3 text-sm text-slate-100 placeholder-slate-500 focus:outline-none transition"
+                  />
+                </div>
 
-                  {/* Contact Number */}
-                  <div className="space-y-1 text-left">
-                    <div className="flex items-center justify-between">
-                      <label className="block text-[9px] font-black text-slate-300 uppercase tracking-wider">
-                        Mobile Number (11 Digits) <span className="text-red-400">*</span>
-                      </label>
-                      <span
-                        className={`text-[9px] font-mono tabular-nums font-bold px-1.5 py-0.5 rounded ${
-                          contactNumber.length === 11
-                            ? phoneDuplicateInfo?.detected
-                              ? 'bg-rose-900/60 text-rose-300 border border-rose-700/60'
-                              : 'bg-emerald-900/60 text-emerald-300 border border-emerald-700/60'
-                            : contactNumber.length > 0
-                              ? 'bg-amber-900/40 text-amber-300 border border-amber-700/40'
-                              : 'bg-slate-800 text-slate-400'
-                        }`}
-                      >
-                        {contactNumber.length}/11 digits
-                      </span>
-                    </div>
-                    <div className="relative">
-                      <span className="absolute left-3 top-2.5 text-slate-400">
-                        <Phone className="h-3.5 w-3.5" />
-                      </span>
-                      <input
-                        type="tel"
-                        inputMode="numeric"
-                        pattern="[0-9]{11}"
-                        maxLength={11}
-                        required
-                        placeholder="09XXXXXXXXX (11 digits)"
-                        value={contactNumber}
-                        onChange={handleContactNumberChange}
-                        className={`w-full rounded-xl py-2 pl-9 pr-3 text-xs placeholder-slate-500 focus:outline-none transition-all font-mono tabular-nums font-semibold ${
-                          phoneDuplicateInfo?.detected
-                            ? 'bg-rose-950/40 border-2 border-rose-500 ring-2 ring-rose-500/20 text-rose-100'
-                            : contactNumber.length === 11
-                              ? 'bg-emerald-950/30 border-2 border-emerald-500 ring-2 ring-emerald-500/20 text-emerald-100'
-                              : 'bg-slate-950/90 border border-slate-700/80 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 text-slate-200'
-                        }`}
-                      />
-                    </div>
-                    {phoneDuplicateInfo?.detected ? (
-                      <div className="flex items-start space-x-1.5 p-2 bg-rose-950/80 border border-rose-500/70 rounded-lg text-rose-200 text-[10px] leading-tight mt-1">
-                        <XCircle className="h-3.5 w-3.5 text-rose-400 shrink-0 mt-0.5" />
-                        <div>
-                          <strong className="font-black text-rose-100">Duplicate Number Detected:</strong> This mobile number is already connected to existing account{' '}
-                          <span className="underline font-bold text-white">"{phoneDuplicateInfo.accountHolder || 'Registered Account'}"</span>.
-                        </div>
-                      </div>
-                    ) : contactNumber.length === 11 ? (
-                      <p className="text-[10px] text-emerald-400 flex items-center gap-1 font-medium mt-1">
-                        <CheckCircle2 className="h-3 w-3 shrink-0" />
-                        <span>11-digit mobile number verified unique in district records.</span>
-                      </p>
-                    ) : (
-                      <p className="text-[10px] text-slate-400 mt-0.5">
-                        Allowed only 11 digits starting with 09 (e.g. 09171234567).
-                      </p>
-                    )}
-                  </div>
+                <div className="space-y-1">
+                  <label htmlFor="reg-email" className="block text-xs font-medium text-slate-300">
+                    Email Address <span className="text-rose-400">*</span>
+                  </label>
+                  <input
+                    id="reg-email"
+                    type="email"
+                    autoComplete="email"
+                    required
+                    placeholder="juan@example.com"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    className="w-full bg-slate-950/85 border border-slate-700/80 focus:border-sky-500 focus:ring-1 focus:ring-sky-500 rounded-xl py-2 px-3 text-sm text-slate-100 placeholder-slate-500 focus:outline-none transition"
+                  />
+                </div>
+              </div>
 
-                  {/* Email */}
-                  <div className="space-y-1 text-left">
-                    <label className="block text-[9px] font-black text-slate-300 uppercase tracking-wider">
-                      Email Address <span className="text-red-400">*</span>
+              {/* Row 2: Mobile Number & Connection Type */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <label htmlFor="reg-phone" className="block text-xs font-medium text-slate-300">
+                      Mobile Number <span className="text-rose-400">*</span>
                     </label>
-                    <input
-                      type="email"
-                      autoComplete="email"
-                      required
-                      placeholder="e.g. juan@example.com"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      className="w-full bg-slate-950/90 border border-slate-700/80 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 rounded-xl py-2 px-3 text-xs text-slate-200 placeholder-slate-500 focus:outline-none"
-                    />
-                  </div>
-
-                  {/* Barangay Select */}
-                  <div className="space-y-1 text-left">
-                    <label className="block text-[9px] font-black text-slate-300 uppercase tracking-wider">
-                      Barangay <span className="text-red-400">*</span>
-                    </label>
-                    <select
-                      required
-                      value={barangay}
-                      onChange={(e) => setBarangay(e.target.value)}
-                      className="w-full bg-slate-950/90 border border-slate-700/80 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 rounded-xl py-2 px-3 text-xs text-slate-200 focus:outline-none"
+                    <span
+                      className={`text-[11px] font-mono tabular-nums ${
+                        contactNumber.length === 11
+                          ? phoneDuplicateInfo?.detected
+                            ? 'text-rose-400'
+                            : 'text-emerald-400'
+                          : 'text-slate-500'
+                      }`}
                     >
-                      <option value="">-- Select Registered Barangay --</option>
-                      {availableBarangays.map((b) => (
-                        <option key={b.id} value={b.name}>
-                          {b.name}
-                        </option>
-                      ))}
-                    </select>
+                      {phoneDuplicateInfo?.detected
+                        ? 'Already used'
+                        : contactNumber.length === 11
+                          ? 'Available'
+                          : `${contactNumber.length}/11 digits`}
+                    </span>
                   </div>
-
-                  {/* Sitio / Zone */}
-                  <div className="space-y-1 text-left">
-                    <label className="block text-[9px] font-black text-slate-300 uppercase tracking-wider">
-                      Sitio / Zone / Street <span className="text-red-400">*</span>
-                    </label>
+                  <div className="relative">
+                    <Phone className="h-3.5 w-3.5 text-slate-500 absolute left-3 top-2.5 pointer-events-none" />
                     <input
-                      type="text"
+                      id="reg-phone"
+                      type="tel"
+                      inputMode="numeric"
+                      pattern="[0-9]{11}"
+                      maxLength={11}
                       required
-                      placeholder="e.g. Zone 4, Sitio Riverside"
-                      value={sitioZone}
-                      onChange={(e) => setSitioZone(e.target.value)}
-                      className="w-full bg-slate-950/90 border border-slate-700/80 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 rounded-xl py-2 px-3 text-xs text-slate-200 placeholder-slate-500 focus:outline-none"
+                      placeholder="09171234567"
+                      value={contactNumber}
+                      onChange={handleContactNumberChange}
+                      className={`w-full rounded-xl py-2 pl-9 pr-3 text-sm font-mono tabular-nums placeholder-slate-500 focus:outline-none transition ${
+                        phoneDuplicateInfo?.detected
+                          ? 'bg-rose-950/30 border border-rose-500 text-rose-100 focus:ring-1 focus:ring-rose-500'
+                          : contactNumber.length === 11
+                            ? 'bg-emerald-950/20 border border-emerald-500/80 text-emerald-100 focus:ring-1 focus:ring-emerald-500'
+                            : 'bg-slate-950/85 border border-slate-700/80 focus:border-sky-500 focus:ring-1 focus:ring-sky-500 text-slate-100'
+                      }`}
                     />
                   </div>
-
-                  {/* Password */}
-                  <div className="space-y-1 text-left sm:col-span-1">
-                    <label className="block text-[9px] font-black text-slate-300 uppercase tracking-wider">
-                      Portal Password <span className="text-red-400">*</span>
-                    </label>
-                    <div className="relative">
-                      <span className="absolute left-3 top-2.5 text-slate-400">
-                        <Lock className="h-3.5 w-3.5" />
+                  {phoneDuplicateInfo?.detected && (
+                    <p className="text-[11px] text-rose-400 flex items-center gap-1 leading-tight">
+                      <XCircle className="h-3 w-3 shrink-0" />
+                      <span className="truncate">
+                        {phoneDuplicateInfo.accountHolder
+                          ? `Linked to ${phoneDuplicateInfo.accountHolder}`
+                          : phoneDuplicateInfo.message}
                       </span>
-                      <input
-                        type={showPassword ? 'text' : 'password'}
-                        autoComplete="new-password"
-                        required
-                        placeholder="Choose a strong password"
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        className="w-full bg-slate-950/90 border border-slate-700/80 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 rounded-xl py-2 pl-9 pr-10 text-xs text-slate-200 placeholder-slate-500 focus:outline-none"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowPassword(!showPassword)}
-                        className="absolute right-3 top-2.5 text-slate-400 hover:text-slate-200 transition cursor-pointer p-0.5 focus:outline-none"
-                        title={showPassword ? 'Hide password' : 'Show password'}
-                        aria-label={showPassword ? 'Hide password' : 'Show password'}
-                      >
-                        {showPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                      </button>
-                    </div>
+                    </p>
+                  )}
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="block text-xs font-medium text-slate-300">Connection Type</span>
+                    <span className="text-[11px] text-slate-500 font-mono tabular-nums">
+                      2% tax · 10% late
+                    </span>
                   </div>
-
-                  {/* Re-enter Password */}
-                  <div className="space-y-1 text-left sm:col-span-1">
-                    <label className="block text-[9px] font-black text-slate-300 uppercase tracking-wider">
-                      Re-enter Password <span className="text-red-400">*</span>
-                    </label>
-                    <div className="relative">
-                      <span
-                        className={`absolute left-3 top-2.5 transition-colors ${
-                          confirmPassword.length > 0
-                            ? confirmPassword === password
-                              ? 'text-emerald-400'
-                              : 'text-rose-400'
-                            : 'text-slate-400'
-                        }`}
-                      >
-                        <Lock className="h-3.5 w-3.5" />
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setConsumerType('Residential')}
+                      className={`py-2 px-2.5 rounded-xl border text-left transition flex items-center justify-between gap-1.5 cursor-pointer ${
+                        consumerType === 'Residential'
+                          ? 'bg-sky-500/15 border-sky-500 text-white'
+                          : 'bg-slate-950/80 border-slate-800 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+                      }`}
+                    >
+                      <span className="flex items-center gap-1.5 text-xs font-medium truncate">
+                        <Waves className={`h-3.5 w-3.5 shrink-0 ${consumerType === 'Residential' ? 'text-sky-400' : 'text-slate-500'}`} />
+                        <span>Residential</span>
                       </span>
-                      <input
-                        type={showConfirmPassword ? 'text' : 'password'}
-                        autoComplete="new-password"
-                        required
-                        placeholder="Re-enter password to match"
-                        value={confirmPassword}
-                        onChange={(e) => setConfirmPassword(e.target.value)}
-                        className={`w-full rounded-xl py-2 pl-9 pr-10 text-xs placeholder-slate-500 focus:outline-none transition-all ${
-                          confirmPassword.length > 0
-                            ? confirmPassword === password
-                              ? 'bg-emerald-950/20 border-2 border-emerald-500 ring-2 ring-emerald-500/20 text-emerald-100'
-                              : 'bg-rose-950/20 border-2 border-rose-500 ring-2 ring-rose-500/20 text-rose-100'
-                            : 'bg-slate-950/90 border border-slate-700/80 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 text-slate-200'
-                        }`}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                        className="absolute right-3 top-2.5 text-slate-400 hover:text-slate-200 transition cursor-pointer p-0.5 focus:outline-none"
-                        title={showConfirmPassword ? 'Hide password' : 'Show password'}
-                        aria-label={showConfirmPassword ? 'Hide password' : 'Show password'}
-                      >
-                        {showConfirmPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                      </button>
-                    </div>
+                      <span className="text-[11px] font-mono tabular-nums text-slate-400 shrink-0">₱10</span>
+                    </button>
 
-                    {confirmPassword.length > 0 && (
-                      <div>
-                        {confirmPassword === password ? (
-                          <div className="flex items-center space-x-1.5 text-[11px] font-bold text-emerald-400 pt-0.5">
-                            <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                            <span>Passwords match</span>
-                          </div>
-                        ) : (
-                          <div className="flex items-center space-x-1.5 text-[11px] font-bold text-rose-400 pt-0.5">
-                            <XCircle className="h-3.5 w-3.5 shrink-0" />
-                            <span>Passwords do not match</span>
-                          </div>
-                        )}
-                      </div>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => setConsumerType('Commercial')}
+                      className={`py-2 px-2.5 rounded-xl border text-left transition flex items-center justify-between gap-1.5 cursor-pointer ${
+                        consumerType === 'Commercial'
+                          ? 'bg-sky-500/15 border-sky-500 text-white'
+                          : 'bg-slate-950/80 border-slate-800 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+                      }`}
+                    >
+                      <span className="flex items-center gap-1.5 text-xs font-medium truncate">
+                        <Briefcase className={`h-3.5 w-3.5 shrink-0 ${consumerType === 'Commercial' ? 'text-sky-400' : 'text-slate-500'}`} />
+                        <span>Commercial</span>
+                      </span>
+                      <span className="text-[11px] font-mono tabular-nums text-slate-400 shrink-0">₱25</span>
+                    </button>
                   </div>
+                </div>
+              </div>
 
-                  {/* Classification Info */}
-                  <div className="sm:col-span-2 space-y-2 pt-2 border-t border-slate-800">
-                    <div className="flex flex-wrap items-center justify-between gap-1">
-                      <label className="block text-[9px] font-black text-slate-300 uppercase tracking-wider text-left">
-                        Connection Classification (Official Tariff Baseline)
-                      </label>
-                      <span className="text-[10px] font-mono text-slate-400">
-                        2% Franchise Tax · 10% Late Penalty
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setConsumerType('Residential')}
-                        className={`py-2 px-3 rounded-xl border text-xs font-bold transition flex items-center justify-center space-x-2 cursor-pointer whitespace-nowrap ${
-                          consumerType === 'Residential'
-                            ? 'bg-blue-600/20 border-blue-500 text-blue-300'
-                            : 'bg-slate-950/60 border-slate-800 text-slate-400 hover:border-slate-700'
-                        }`}
-                      >
-                        <Waves className="h-3.5 w-3.5 shrink-0" />
-                        <span>Residential (₱10/m³)</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConsumerType('Commercial')}
-                        className={`py-2 px-3 rounded-xl border text-xs font-bold transition flex items-center justify-center space-x-2 cursor-pointer whitespace-nowrap ${
-                          consumerType === 'Commercial'
-                            ? 'bg-purple-600/20 border-purple-500 text-purple-300'
-                            : 'bg-slate-950/60 border-slate-800 text-slate-400 hover:border-slate-700'
-                        }`}
-                      >
-                        <Briefcase className="h-3.5 w-3.5 shrink-0" />
-                        <span>Commercial (₱25/m³)</span>
-                      </button>
-                    </div>
+              {/* Row 3: Barangay & Sitio/Zone */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div className="space-y-1">
+                  <label htmlFor="reg-barangay" className="block text-xs font-medium text-slate-300">
+                    Barangay <span className="text-rose-400">*</span>
+                  </label>
+                  <select
+                    id="reg-barangay"
+                    required
+                    value={barangay}
+                    onChange={(e) => setBarangay(e.target.value)}
+                    className="w-full bg-slate-950/85 border border-slate-700/80 focus:border-sky-500 focus:ring-1 focus:ring-sky-500 rounded-xl py-2 px-3 text-sm text-slate-100 focus:outline-none transition"
+                  >
+                    <option value="">Select Barangay</option>
+                    {availableBarangays.map((b) => (
+                      <option key={b.id} value={b.name}>
+                        {b.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-1">
+                  <label htmlFor="reg-sitio" className="block text-xs font-medium text-slate-300">
+                    Sitio / Zone / Street <span className="text-rose-400">*</span>
+                  </label>
+                  <input
+                    id="reg-sitio"
+                    type="text"
+                    required
+                    placeholder="e.g. Zone 4, Sitio Riverside"
+                    value={sitioZone}
+                    onChange={(e) => setSitioZone(e.target.value)}
+                    className="w-full bg-slate-950/85 border border-slate-700/80 focus:border-sky-500 focus:ring-1 focus:ring-sky-500 rounded-xl py-2 px-3 text-sm text-slate-100 placeholder-slate-500 focus:outline-none transition"
+                  />
+                </div>
+              </div>
+
+              {/* Row 4: Password & Confirm Password */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-2.5 border-t border-slate-800/80">
+                <div className="space-y-1">
+                  <label htmlFor="reg-password" className="block text-xs font-medium text-slate-300">
+                    Portal Password <span className="text-rose-400">*</span>
+                  </label>
+                  <div className="relative">
+                    <Lock className="h-3.5 w-3.5 text-slate-500 absolute left-3 top-2.5 pointer-events-none" />
+                    <input
+                      id="reg-password"
+                      type={showPassword ? 'text' : 'password'}
+                      autoComplete="new-password"
+                      required
+                      placeholder="At least 6 characters"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      className="w-full bg-slate-950/85 border border-slate-700/80 focus:border-sky-500 focus:ring-1 focus:ring-sky-500 rounded-xl py-2 pl-9 pr-9 text-sm text-slate-100 placeholder-slate-500 focus:outline-none transition"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword(!showPassword)}
+                      className="absolute right-2.5 top-2 text-slate-400 hover:text-slate-200 p-0.5 cursor-pointer"
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    >
+                      {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
                   </div>
                 </div>
 
-                {/* Error Alert Box */}
-                {error && (
-                  <div className="bg-rose-500/15 border border-rose-500/40 text-rose-300 p-2.5 rounded-xl text-xs flex items-start space-x-2 text-left">
-                    <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-rose-400" />
-                    <span className="font-semibold">{error}</span>
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <label htmlFor="reg-confirm-password" className="block text-xs font-medium text-slate-300">
+                      Confirm Password <span className="text-rose-400">*</span>
+                    </label>
+                    {confirmPassword.length > 0 && (
+                      <span
+                        className={`text-[11px] flex items-center gap-1 ${
+                          confirmPassword === password ? 'text-emerald-400' : 'text-rose-400'
+                        }`}
+                      >
+                        {confirmPassword === password ? (
+                          <>
+                            <CheckCircle2 className="h-3 w-3 shrink-0" />
+                            <span>Matched</span>
+                          </>
+                        ) : (
+                          <>
+                            <XCircle className="h-3 w-3 shrink-0" />
+                            <span>Mismatch</span>
+                          </>
+                        )}
+                      </span>
+                    )}
                   </div>
-                )}
+                  <div className="relative">
+                    <Lock
+                      className={`h-3.5 w-3.5 absolute left-3 top-2.5 pointer-events-none transition-colors ${
+                        confirmPassword.length > 0
+                          ? confirmPassword === password
+                            ? 'text-emerald-400'
+                            : 'text-rose-400'
+                          : 'text-slate-500'
+                      }`}
+                    />
+                    <input
+                      id="reg-confirm-password"
+                      type={showConfirmPassword ? 'text' : 'password'}
+                      autoComplete="new-password"
+                      required
+                      placeholder="Re-enter password"
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      className={`w-full rounded-xl py-2 pl-9 pr-9 text-sm placeholder-slate-500 focus:outline-none transition ${
+                        confirmPassword.length > 0
+                          ? confirmPassword === password
+                            ? 'bg-emerald-950/20 border border-emerald-500/80 text-emerald-100'
+                            : 'bg-rose-950/20 border border-rose-500 text-rose-100'
+                          : 'bg-slate-950/85 border border-slate-700/80 focus:border-sky-500 focus:ring-1 focus:ring-sky-500 text-slate-100'
+                      }`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+                      className="absolute right-2.5 top-2 text-slate-400 hover:text-slate-200 p-0.5 cursor-pointer"
+                      aria-label={showConfirmPassword ? 'Hide password' : 'Show password'}
+                    >
+                      {showConfirmPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  </div>
+                </div>
+              </div>
 
-                {/* Save Account Button */}
-                <button
-                  type="submit"
-                  disabled={isValidating}
-                  className="w-full py-3 text-white font-black rounded-xl text-xs uppercase tracking-widest transition shadow-lg flex items-center justify-center space-x-2 cursor-pointer mt-2 bg-gradient-to-r from-blue-600 to-sky-600 hover:from-blue-500 hover:to-sky-500 shadow-blue-600/30 border border-blue-400/30 whitespace-nowrap"
-                >
-                  {isValidating ? (
-                    <span>Validating Account Information...</span>
-                  ) : (
-                    <span>Save Account & Set Water Meter Installation</span>
-                  )}
-                </button>
-              </form>
-            </div>
+              {/* Validation Error */}
+              {error && (
+                <div className="bg-rose-500/15 border border-rose-500/40 text-rose-300 px-3 py-2 rounded-xl text-xs flex items-center gap-2">
+                  <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
+                  <span>{error}</span>
+                </div>
+              )}
+
+              {/* Primary CTA */}
+              <button
+                type="submit"
+                disabled={isValidating}
+                className="w-full py-2.5 px-4 bg-gradient-to-r from-blue-600 to-sky-600 hover:from-blue-500 hover:to-sky-500 disabled:opacity-60 text-white font-semibold rounded-xl text-sm transition shadow-lg shadow-blue-600/25 cursor-pointer"
+              >
+                {isValidating ? 'Validating Account Information...' : 'Continue to Water Meter Setup'}
+              </button>
+            </form>
           </div>
         ) : (
-          /* Confirmation & Registration Summary Modal */
-          <div className="bg-slate-900 p-5 sm:p-6 text-center space-y-3.5 max-w-lg mx-auto rounded-2xl border border-slate-800 shadow-2xl">
-            <div className="flex items-center justify-center">
+          /* Clean Confirmation Summary */
+          <div className="bg-slate-900/90 backdrop-blur-2xl border border-white/15 shadow-[0_25px_60px_-15px_rgba(0,0,0,0.9)] rounded-2xl p-6 max-w-lg mx-auto w-full space-y-5">
+            <div className="flex items-start gap-3.5">
               <div
-                className={`h-12 w-12 rounded-xl border flex items-center justify-center shadow-lg ${
+                className={`h-11 w-11 rounded-xl border flex items-center justify-center shrink-0 ${
                   registeredSummary?.scheduleOption === 'now'
-                    ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
-                    : 'bg-amber-500/15 text-amber-400 border-amber-500/30'
+                    ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
+                    : 'bg-amber-500/10 text-amber-400 border-amber-500/30'
                 }`}
               >
                 {registeredSummary?.scheduleOption === 'now' ? (
-                  <CheckCircle2 className="h-6 w-6" />
+                  <CheckCircle2 className="h-5 w-5" />
                 ) : (
-                  <Clock className="h-6 w-6" />
+                  <Clock className="h-5 w-5" />
                 )}
+              </div>
+              <div className="min-w-0">
+                <h2 className="text-lg sm:text-xl font-bold text-white">
+                  {registeredSummary?.scheduleOption === 'now'
+                    ? 'Registration & Installation Request Submitted'
+                    : 'Registration Submitted'}
+                </h2>
+                <p className="text-sm text-slate-400 mt-1 leading-relaxed">
+                  {registeredSummary?.scheduleOption === 'now'
+                    ? `We received the installation request for ${registeredSummary.fullName}. District staff will review and confirm your schedule.`
+                    : registeredSummary?.scheduleOption === 'later'
+                      ? `Your account for ${registeredSummary.fullName} is saved. You can schedule your water meter installation anytime inside your portal.`
+                      : `Your application for ${registeredSummary?.fullName} has been sent to the district office for existing meter verification.`}
+                </p>
               </div>
             </div>
 
-            <div>
-              <h2 className="text-xl font-black text-white">
-                {registeredSummary?.scheduleOption === 'now'
-                  ? 'Registration & Installation Request Received!'
-                  : 'Registration Application Submitted!'}
-              </h2>
-              <p className="text-xs text-slate-300 mt-1.5 leading-relaxed">
-                {registeredSummary?.scheduleOption === 'now' ? (
-                  <>
-                    We have successfully received the water meter installation request for{' '}
-                    <strong className="text-white">{registeredSummary.fullName}</strong>. Tagoloan Water District staff will review and confirm your schedule, and you will receive updates in your Consumer Portal.
-                  </>
-                ) : registeredSummary?.scheduleOption === 'later' ? (
-                  <>
-                    Your account registration for <strong className="text-white">{registeredSummary.fullName}</strong> is saved as{' '}
-                    <strong className="text-amber-300">Installation Not Scheduled</strong>. You can schedule your water meter installation anytime after logging into the Consumer Portal.
-                  </>
-                ) : (
-                  <>
-                    Your application for <strong className="text-white font-bold">{registeredSummary?.fullName}</strong> has been received by Tagoloan Water District and submitted to the Administrator Portal.
-                  </>
-                )}
-              </p>
-            </div>
-
-            <div className="bg-slate-950 rounded-xl p-3.5 border border-slate-800 text-left space-y-2 text-xs">
+            <dl className="border-t border-b border-slate-800 divide-y divide-slate-800/80 text-sm">
               {registeredSummary?.applicationNumber && (
-                <div className="flex justify-between items-center gap-2">
-                  <span className="text-slate-400">Registration / Application No.:</span>
-                  <span className="font-mono tabular-nums font-bold text-sky-300 bg-sky-950/60 px-2 py-0.5 rounded border border-sky-800/50 text-[11px]">
+                <div className="py-2.5 flex justify-between items-center gap-4">
+                  <dt className="text-slate-400">Application No.</dt>
+                  <dd className="font-mono tabular-nums font-semibold text-sky-300">
                     {registeredSummary.applicationNumber}
-                  </span>
+                  </dd>
                 </div>
               )}
-              <div className="flex justify-between items-center gap-2">
-                <span className="text-slate-400">Consumer Name:</span>
-                <span className="font-bold text-slate-200">{registeredSummary?.fullName}</span>
+              <div className="py-2.5 flex justify-between items-center gap-4">
+                <dt className="text-slate-400">Consumer Name</dt>
+                <dd className="font-medium text-slate-100 text-right">{registeredSummary?.fullName}</dd>
               </div>
-              <div className="flex justify-between items-center gap-2">
-                <span className="text-slate-400">Contact Number:</span>
-                <span className="font-mono tabular-nums text-slate-200">{registeredSummary?.contactNumber}</span>
+              <div className="py-2.5 flex justify-between items-center gap-4">
+                <dt className="text-slate-400">Mobile Number</dt>
+                <dd className="font-mono tabular-nums text-slate-200">{registeredSummary?.contactNumber}</dd>
               </div>
-              <div className="flex justify-between items-start gap-2">
-                <span className="text-slate-400 shrink-0">Address & Barangay:</span>
-                <span className="font-medium text-slate-200 text-right">{registeredSummary?.fullAddress}</span>
+              <div className="py-2.5 flex justify-between items-start gap-4">
+                <dt className="text-slate-400 shrink-0">Service Address</dt>
+                <dd className="text-slate-200 text-right">{registeredSummary?.fullAddress}</dd>
               </div>
               {registeredSummary?.preferredInstallationDate && (
-                <div className="flex justify-between items-center gap-2">
-                  <span className="text-slate-400">Preferred Installation Date:</span>
-                  <span className="font-mono tabular-nums font-bold text-emerald-300">
+                <div className="py-2.5 flex justify-between items-center gap-4">
+                  <dt className="text-slate-400">Preferred Date</dt>
+                  <dd className="font-mono tabular-nums font-medium text-emerald-400">
                     {formatInstallationDateDisplay(registeredSummary.preferredInstallationDate)}
-                  </span>
+                  </dd>
                 </div>
               )}
               {registeredSummary?.installationRemarks && (
-                <div className="pt-1 border-t border-slate-800/60">
-                  <span className="text-slate-400 block text-[11px]">Installation Instructions / Remarks:</span>
-                  <span className="text-slate-300 text-[11px]">{registeredSummary.installationRemarks}</span>
+                <div className="py-2.5 space-y-1">
+                  <dt className="text-slate-400 text-xs">Site Instructions</dt>
+                  <dd className="text-slate-300 text-sm">{registeredSummary.installationRemarks}</dd>
                 </div>
               )}
-              <div className="flex justify-between items-center gap-2 pt-1.5 border-t border-slate-800/60">
-                <span className="text-slate-400">Account & Meter Tag Issuance:</span>
-                <span className="font-mono text-amber-300 bg-amber-950/60 px-2 py-0.5 rounded border border-amber-800/40 text-[10px] font-bold">
+              <div className="py-2.5 flex justify-between items-center gap-4">
+                <dt className="text-slate-400">Account & Meter ID</dt>
+                <dd className="text-amber-300 font-medium text-right text-xs sm:text-sm">
                   {registeredSummary?.accountNumber}
-                </span>
+                </dd>
               </div>
-              <div className="flex justify-between items-center gap-2 border-t border-slate-800/60 pt-1.5">
-                <span className="text-slate-400">Registration Status:</span>
-                <span className="font-bold text-sky-400 uppercase text-[10px]">{registeredSummary?.status}</span>
+              <div className="py-2.5 flex justify-between items-center gap-4">
+                <dt className="text-slate-400">Status</dt>
+                <dd className="font-medium text-sky-400">{registeredSummary?.status}</dd>
               </div>
-            </div>
+            </dl>
 
             {!registeredSummary?.hasExistingMeter && (
-              <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3 text-left text-[11px] text-slate-300 leading-relaxed">
-                <strong className="text-sky-300">Important Note:</strong> Official <strong>Account Number</strong> and{' '}
-                <strong>Meter Tag Number</strong> are issued strictly after physical water meter installation is completed and verified by the Tagoloan Water District administrator.
-              </div>
+              <p className="text-xs text-slate-400 leading-relaxed">
+                Your official Account Number and Meter Tag Number will be issued once physical installation and district verification are complete.
+              </p>
             )}
 
             <button
+              type="button"
               onClick={onNavigateToLogin}
-              className="w-full py-2.5 bg-gradient-to-r from-blue-600 to-sky-600 hover:from-blue-500 hover:to-sky-500 text-white font-black rounded-xl text-xs uppercase tracking-widest transition cursor-pointer shadow-lg shadow-blue-600/30 whitespace-nowrap"
+              className="w-full py-2.5 px-4 bg-gradient-to-r from-blue-600 to-sky-600 hover:from-blue-500 hover:to-sky-500 text-white font-semibold rounded-xl text-sm transition cursor-pointer"
             >
-              Proceed to Consumer Portal Login
+              Proceed to Sign In
             </button>
           </div>
         )}
       </div>
 
-      {/* Water Meter Installation & Setup Modal */}
+      {/* Clean Water Meter Setup Modal */}
       <Modal
         isOpen={Boolean(isScheduleModalOpen && !isSuccessModal)}
         onClose={() => setIsScheduleModalOpen(false)}
         size="lg"
         zIndexClass="z-50"
-        ariaLabel="Water Meter Installation and Setup"
+        ariaLabel="Water Meter Setup"
       >
         <ModalHeader
           icon={
@@ -1014,267 +1015,187 @@ export default function RegistrationPage({ onBackToHome, onNavigateToLogin }: Re
             />
           }
           tone="info"
-          eyebrow={
-            <span className="font-mono tabular-nums">
-              Tagoloan Water District · App #{previewApplicationNumber}
-            </span>
-          }
-          title="Water Meter Installation & Setup"
+          eyebrow={<span className="font-mono tabular-nums">App #{previewApplicationNumber}</span>}
+          title="Water Meter Setup"
           onClose={() => setIsScheduleModalOpen(false)}
         />
 
-        <ModalBody className="space-y-3.5 text-left">
-              {/* Question 1: Water Meter Status */}
-              <div className="space-y-2 text-left">
-                <label className="block text-xs font-black text-slate-100 uppercase tracking-wider flex items-center gap-1.5">
-                  <Gauge className="h-4 w-4 text-sky-400 shrink-0" />
-                  <span>Do you already have an installed water meter at your premises?</span>
-                </label>
+        <ModalBody className="space-y-5 text-left">
+          {/* Step 1: Meter Status */}
+          <div className="space-y-2.5">
+            <p className="text-sm font-semibold text-white">
+              Do you already have a Tagoloan Water District meter installed?
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setHasExistingMeter(false);
+                  setScheduleModalError(null);
+                }}
+                className={`p-3.5 rounded-xl border text-left transition cursor-pointer ${
+                  !hasExistingMeter
+                    ? 'bg-sky-500/10 border-sky-500 text-white'
+                    : 'bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className={`text-sm font-semibold ${!hasExistingMeter ? 'text-sky-300' : 'text-slate-200'}`}>
+                    No, I need a new meter
+                  </span>
+                  <Wrench className={`h-4 w-4 shrink-0 ${!hasExistingMeter ? 'text-sky-400' : 'text-slate-500'}`} />
+                </div>
+                <p className="text-xs text-slate-400 mt-1">
+                  Request a new meter installation at your service address.
+                </p>
+              </button>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setHasExistingMeter(true);
+                  setScheduleModalError(null);
+                }}
+                className={`p-3.5 rounded-xl border text-left transition cursor-pointer ${
+                  hasExistingMeter
+                    ? 'bg-emerald-500/10 border-emerald-500 text-white'
+                    : 'bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className={`text-sm font-semibold ${hasExistingMeter ? 'text-emerald-300' : 'text-slate-200'}`}>
+                    Yes, I already have a meter
+                  </span>
+                  <CheckCircle2 className={`h-4 w-4 shrink-0 ${hasExistingMeter ? 'text-emerald-400' : 'text-slate-500'}`} />
+                </div>
+                <p className="text-xs text-slate-400 mt-1">
+                  My address already has an installed district water meter.
+                </p>
+              </button>
+            </div>
+          </div>
+
+          {/* Step 2: Scheduling Options (Directly Visible — No Hidden Toggle) */}
+          {!hasExistingMeter ? (
+            <div className="pt-5 border-t border-slate-800 space-y-4">
+              <div className="space-y-2">
+                <p className="text-sm font-semibold text-white">When would you like to schedule installation?</p>
+                <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-slate-950 border border-slate-800">
                   <button
                     type="button"
-                    onClick={() => setHasExistingMeter(false)}
-                    className={`p-3.5 rounded-2xl border text-left transition cursor-pointer ${
-                      !hasExistingMeter
-                        ? 'bg-sky-600/15 border-sky-500 text-white shadow-sm ring-1 ring-sky-500/30'
-                        : 'bg-slate-950/60 border-slate-800 text-slate-400 hover:border-slate-700'
+                    onClick={() => {
+                      setScheduleOption('now');
+                      setScheduleModalError(null);
+                    }}
+                    className={`py-2 px-3 rounded-lg text-xs sm:text-sm font-medium transition cursor-pointer flex items-center justify-center gap-2 ${
+                      scheduleOption === 'now'
+                        ? 'bg-blue-600 text-white'
+                        : 'text-slate-400 hover:text-slate-200'
                     }`}
                   >
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-black text-sky-300">No — New Meter Needed</span>
-                      <Wrench className="h-3.5 w-3.5 text-sky-400 shrink-0" />
-                    </div>
-                    <p className="text-[11px] text-slate-400 mt-1.5 leading-snug">
-                      I do not have an installed water meter yet and need Tagoloan Water District installation.
-                    </p>
+                    <Calendar className="h-4 w-4 shrink-0" />
+                    <span>Schedule Now</span>
                   </button>
 
                   <button
                     type="button"
-                    onClick={() => setHasExistingMeter(true)}
-                    className={`p-3.5 rounded-2xl border text-left transition cursor-pointer ${
-                      hasExistingMeter
-                        ? 'bg-emerald-600/15 border-emerald-500 text-white shadow-sm ring-1 ring-emerald-500/30'
-                        : 'bg-slate-950/60 border-slate-800 text-slate-400 hover:border-slate-700'
+                    onClick={() => {
+                      setScheduleOption('later');
+                      setScheduleModalError(null);
+                    }}
+                    className={`py-2 px-3 rounded-lg text-xs sm:text-sm font-medium transition cursor-pointer flex items-center justify-center gap-2 ${
+                      scheduleOption === 'later'
+                        ? 'bg-slate-800 text-white'
+                        : 'text-slate-400 hover:text-slate-200'
                     }`}
                   >
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-black text-emerald-300">Yes — Existing Water Meter</span>
-                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
-                    </div>
-                    <p className="text-[11px] text-slate-400 mt-1.5 leading-snug">
-                      A Tagoloan Water District meter is already physically installed at my service address.
-                    </p>
+                    <Clock className="h-4 w-4 shrink-0" />
+                    <span>Schedule Later</span>
                   </button>
                 </div>
               </div>
 
-              {/* Conditional Scheduling when Consumer has NO meter yet */}
-              {!hasExistingMeter ? (
-                <div className="rounded-2xl bg-slate-950/90 border border-slate-800 p-4 space-y-3.5">
-                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5">
-                    <div>
-                      <p className="text-xs font-black text-white">
-                        Would you like to schedule a water meter installation?
-                      </p>
-                      <p className="text-[11px] text-slate-400 mt-0.5">
-                        Select whether to request an installation date now or complete registration and schedule later.
-                      </p>
+              {scheduleOption === 'now' ? (
+                <div className="space-y-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="space-y-1.5">
+                      <label htmlFor="modal-install-date" className="block text-xs font-medium text-slate-300">
+                        Preferred Installation Date <span className="text-rose-400">*</span>
+                      </label>
+                      <input
+                        id="modal-install-date"
+                        type="date"
+                        min={minSelectableDate}
+                        value={preferredInstallationDate}
+                        onChange={(e) => {
+                          setPreferredInstallationDate(e.target.value);
+                          setScheduleModalError(null);
+                        }}
+                        className="w-full bg-slate-950 border border-slate-700/80 focus:border-sky-500 focus:ring-1 focus:ring-sky-500 rounded-xl py-2.5 px-3.5 text-sm font-mono tabular-nums text-white focus:outline-none"
+                      />
                     </div>
-                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-[10px] font-mono tabular-nums font-bold text-sky-300 whitespace-nowrap shrink-0">
-                      App #: {previewApplicationNumber}
-                    </span>
-                  </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setScheduleOption('now');
-                        setScheduleModalError(null);
-                      }}
-                      className={`p-3.5 rounded-2xl border text-left transition cursor-pointer ${
-                        scheduleOption === 'now'
-                          ? 'bg-blue-600/20 border-blue-500 text-white ring-1 ring-blue-500/30'
-                          : 'bg-slate-900/70 border-slate-800 text-slate-400 hover:border-slate-700'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-black text-blue-300">Schedule Installation Now</span>
-                        <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-300 border border-blue-500/30 whitespace-nowrap">
-                          Opens Modal
+                    <div className="space-y-1.5">
+                      <span className="block text-xs font-medium text-slate-300">Selected Schedule</span>
+                      <div className="w-full bg-slate-950/60 border border-slate-800 rounded-xl py-2.5 px-3.5 text-sm text-slate-200 flex items-center justify-between gap-2">
+                        <span className="font-medium truncate">
+                          {preferredInstallationDate
+                            ? formatInstallationDateDisplay(preferredInstallationDate)
+                            : 'Select a date'}
                         </span>
+                        <span className="text-xs text-sky-400 shrink-0">Pending Review</span>
                       </div>
-                      <p className="text-[11px] text-slate-300 mt-1.5 leading-snug">
-                        Choose your preferred installation date and add site instructions in a quick popup form.
-                      </p>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setScheduleOption('later');
-                        setScheduleModalError(null);
-                      }}
-                      className={`p-3.5 rounded-2xl border text-left transition cursor-pointer ${
-                        scheduleOption === 'later'
-                          ? 'bg-amber-600/15 border-amber-500 text-white ring-1 ring-amber-500/30'
-                          : 'bg-slate-900/70 border-slate-800 text-slate-400 hover:border-slate-700'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-black text-amber-300">Schedule Later</span>
-                        <Clock className="h-3.5 w-3.5 text-amber-400 shrink-0" />
-                      </div>
-                      <p className="text-[11px] text-slate-300 mt-1.5 leading-snug">
-                        Complete registration now with status "Installation Not Scheduled" and request a schedule later.
-                      </p>
-                    </button>
+                    </div>
                   </div>
 
-                  {scheduleOption === 'now' ? (
-                    <div className="rounded-xl bg-slate-900/90 border border-blue-500/30 p-3.5 space-y-3">
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                        <div className="space-y-1 text-xs min-w-0">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="font-bold text-sky-300 text-[11px]">
-                              Preferred Date:
-                            </span>
-                            <span className="font-mono tabular-nums font-black text-white text-xs">
-                              {preferredInstallationDate
-                                ? formatInstallationDateDisplay(preferredInstallationDate)
-                                : 'November 9, 2026'}
-                            </span>
-                            <span className="text-slate-600 font-bold">·</span>
-                            <span className="text-[11px] font-semibold text-emerald-400">
-                              Pending Installation
-                            </span>
-                          </div>
-                          <p className="text-[11px] text-slate-400">
-                            App #{previewApplicationNumber} · Click "Set / Edit Schedule" to adjust date or instructions.
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setIsEditingSchedule(!isEditingSchedule)}
-                          className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0 flex items-center justify-center gap-1.5 shadow-sm"
-                        >
-                          <Calendar className="h-3.5 w-3.5 shrink-0" />
-                          <span>{isEditingSchedule ? 'Close Editor' : 'Set / Edit Schedule'}</span>
-                        </button>
-                      </div>
-
-                      {/* Expanded Date & Instructions Editor */}
-                      {isEditingSchedule && (
-                        <div className="pt-3 border-t border-slate-800 grid grid-cols-1 sm:grid-cols-2 gap-3">
-                          <div className="space-y-1">
-                            <label className="block text-[10px] font-black text-slate-200 uppercase tracking-wider flex items-center gap-1">
-                              <Calendar className="h-3.5 w-3.5 text-sky-400 shrink-0" />
-                              <span>
-                                Preferred Installation Date <span className="text-rose-400">*</span>
-                              </span>
-                            </label>
-                            <input
-                              type="date"
-                              min={minSelectableDate}
-                              value={preferredInstallationDate}
-                              onChange={(e) => {
-                                setPreferredInstallationDate(e.target.value);
-                                setScheduleModalError(null);
-                              }}
-                              className="w-full bg-slate-950 border border-slate-700 focus:border-blue-500 rounded-xl py-2 px-3 text-xs font-mono tabular-nums text-white focus:outline-none"
-                            />
-                            <p className="text-[10px] text-slate-400">
-                              Selected: <strong className="text-sky-300">{formatInstallationDateDisplay(preferredInstallationDate)}</strong>
-                            </p>
-                          </div>
-
-                          <div className="space-y-1">
-                            <label className="block text-[10px] font-black text-slate-200 uppercase tracking-wider">
-                              Initial Application Status
-                            </label>
-                            <div className="w-full bg-slate-950 border border-slate-800 rounded-xl py-2 px-3 text-xs font-bold text-sky-300 flex items-center justify-between">
-                              <span className="flex items-center gap-1.5">
-                                <span className="h-2 w-2 rounded-full bg-sky-400" />
-                                <span>Pending Installation</span>
-                              </span>
-                              <span className="text-[10px] font-mono text-slate-400">
-                                App #{previewApplicationNumber}
-                              </span>
-                            </div>
-                            <p className="text-[10px] text-slate-400">
-                              Meter Tag will be issued upon physical installation.
-                            </p>
-                          </div>
-
-                          <div className="sm:col-span-2 space-y-1">
-                            <label className="block text-[10px] font-black text-slate-200 uppercase tracking-wider">
-                              Site Instructions / Remarks (Optional)
-                            </label>
-                            <textarea
-                              rows={2}
-                              value={installationRemarks}
-                              onChange={(e) => setInstallationRemarks(e.target.value)}
-                              placeholder="e.g. Near barangay chapel landmark, blue gate, prefer morning inspection, contact person on-site..."
-                              className="w-full bg-slate-950 border border-slate-700 focus:border-blue-500 rounded-xl py-2 px-3 text-xs text-slate-200 placeholder-slate-500 focus:outline-none resize-none"
-                            />
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  ) : (
-                    <div className="rounded-xl bg-amber-950/40 border border-amber-700/50 p-3.5 flex items-start gap-2.5 text-amber-200 text-[11px] leading-relaxed">
-                      <Clock className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
-                      <div>
-                        <p className="font-bold text-amber-100">
-                          Status: Installation Not Scheduled
-                        </p>
-                        <p className="text-amber-200/90 mt-0.5">
-                          Your registration will be saved as <strong>Installation Not Scheduled</strong> under Application{' '}
-                          <span className="font-mono tabular-nums font-bold">{previewApplicationNumber}</span>. Please note that your official{' '}
-                          <strong>Account Number</strong> and <strong>Meter Tag Number</strong> will only be issued after physical water meter installation and administrative validation are completed. You may submit an installation schedule anytime from your Consumer Portal.
-                        </p>
-                      </div>
-                    </div>
-                  )}
+                  <div className="space-y-1.5">
+                    <label htmlFor="modal-install-remarks" className="block text-xs font-medium text-slate-300">
+                      Site Landmark or Notes <span className="text-slate-500">(optional)</span>
+                    </label>
+                    <textarea
+                      id="modal-install-remarks"
+                      rows={2}
+                      value={installationRemarks}
+                      onChange={(e) => setInstallationRemarks(e.target.value)}
+                      placeholder="e.g. Blue gate near barangay chapel, prefer morning visit..."
+                      className="w-full bg-slate-950 border border-slate-700/80 focus:border-sky-500 focus:ring-1 focus:ring-sky-500 rounded-xl py-2.5 px-3.5 text-sm text-slate-100 placeholder-slate-500 focus:outline-none resize-none"
+                    />
+                  </div>
                 </div>
               ) : (
-                <div className="rounded-2xl bg-emerald-950/30 border border-emerald-700/50 p-4 flex items-start gap-3 text-emerald-200 text-xs leading-relaxed">
-                  <CheckCircle2 className="h-5 w-5 text-emerald-400 shrink-0 mt-0.5" />
-                  <div>
-                    <p className="font-bold text-emerald-100 text-sm">
-                      Existing Water Meter Registered
-                    </p>
-                    <p className="text-emerald-200/90 mt-1">
-                      A Tagoloan Water District meter is already physically installed at your service address. Once submitted, the administration office will review your records and verify your existing meter to issue your official Account Number and Meter Tag Number.
-                    </p>
-                  </div>
+                <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 p-3.5 text-sm text-amber-200 leading-relaxed">
+                  Your account will be saved as <strong className="text-amber-100">Installation Not Scheduled</strong>. You can pick an installation date anytime after signing in. Official Account and Meter numbers are issued after meter installation.
                 </div>
               )}
-
-              {/* Applicant Summary Strip */}
-              <div className="rounded-xl bg-slate-950/80 border border-slate-800/80 p-3 text-xs space-y-1">
-                <div className="flex items-center justify-between text-slate-400 text-[10px] font-black uppercase tracking-wider">
-                  <span>Applicant Summary</span>
-                  <span className="text-sky-400 font-bold">{consumerType} Classification</span>
-                </div>
-                <div className="text-[11px] text-slate-300">
-                  <strong className="text-white">{fullName}</strong> · {contactNumber} · {computedPreviewAddress}
-                </div>
+            </div>
+          ) : (
+            <div className="pt-5 border-t border-slate-800">
+              <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/30 p-3.5 text-sm text-emerald-200 leading-relaxed">
+                District staff will verify your existing water meter at your service address and issue your official Account Number and Meter Tag Number.
               </div>
+            </div>
+          )}
 
-              {scheduleModalError && (
-                <div className="bg-rose-500/15 border border-rose-500/40 text-rose-300 p-2.5 rounded-xl text-xs flex items-center gap-2">
-                  <AlertCircle className="h-4 w-4 text-rose-400 shrink-0" />
-                  <span className="font-semibold">{scheduleModalError}</span>
-                </div>
-              )}
+          {/* Compact Applicant Summary */}
+          <div className="pt-4 border-t border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-xs text-slate-400">
+            <span className="truncate">
+              <strong className="text-slate-200 font-medium">{fullName}</strong> ·{' '}
+              <span className="font-mono tabular-nums">{contactNumber}</span> · {computedPreviewAddress}
+            </span>
+            <span className="text-sky-400 font-medium shrink-0">{consumerType}</span>
+          </div>
+
+          {scheduleModalError && (
+            <div className="bg-rose-500/10 border border-rose-500/40 text-rose-300 px-3.5 py-2.5 rounded-xl text-sm flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 text-rose-400 shrink-0" />
+              <span>{scheduleModalError}</span>
+            </div>
+          )}
         </ModalBody>
 
         <ModalFooter align="between">
           <ModalButton variant="secondary" onClick={() => setIsScheduleModalOpen(false)}>
-            Back to Registration Form
+            Back
           </ModalButton>
 
           <ModalButton
@@ -1282,17 +1203,14 @@ export default function RegistrationPage({ onBackToHome, onNavigateToLogin }: Re
             onClick={handleCompleteRegistrationFromModal}
             disabled={isValidating}
           >
-            {isValidating ? (
-              <span>Submitting...</span>
-            ) : !hasExistingMeter && scheduleOption === 'now' ? (
-              <span>Complete Registration &amp; Submit Installation Request</span>
-            ) : (
-              <span>Complete Registration</span>
-            )}
+            {isValidating
+              ? 'Submitting...'
+              : !hasExistingMeter && scheduleOption === 'now'
+                ? 'Submit Registration & Schedule'
+                : 'Complete Registration'}
           </ModalButton>
         </ModalFooter>
       </Modal>
     </div>
   );
 }
-

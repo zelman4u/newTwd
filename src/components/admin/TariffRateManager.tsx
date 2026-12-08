@@ -1117,7 +1117,7 @@ export const TariffRateManager: React.FC<TariffRateManagerProps> = ({
                 className="w-full accent-blue-500 cursor-pointer"
               />
 
-              <div className="grid grid-cols-4 gap-1.5">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                 {[0, 10, 25, 55].map((vol) => (
                   <button
                     key={vol}

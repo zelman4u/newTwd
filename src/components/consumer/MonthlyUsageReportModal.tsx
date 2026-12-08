@@ -27,7 +27,7 @@ import {
   getReadingEffectiveBillAmount,
   getReadingTotalAssessment
 } from '../../utils/tariffCalculator';
-import { computeOdometerConsumption, formatOdometerReading } from '../../utils/odometer';
+import { formatOdometerReading, resolveReadingOdometer } from '../../utils/odometer';
 import { mockDb } from '../../mockDb';
 import { useToast } from '../../context/ToastContext';
 import { Modal, ModalHeader, ModalFooter, ModalButton } from '../ui/Modal';
@@ -168,7 +168,8 @@ function computeReportData(
     barangayAvgM3 = Number((bSum / brgyReadings.length).toFixed(1));
   }
 
-  const consumerM3 = currentReading ? Number(currentReading.consumption || 0) : 0;
+  const currentOdo = currentReading ? resolveReadingOdometer(currentReading) : null;
+  const consumerM3 = currentOdo ? currentOdo.consumption : 0;
   const diff = Number((consumerM3 - districtAvgM3).toFixed(1));
   const percentDiff = districtAvgM3 > 0 ? Number(((diff / districtAvgM3) * 100).toFixed(1)) : 0;
   const isBelowAverage = diff <= 0;
@@ -208,11 +209,7 @@ function computeReportData(
   }
 
   const historyTimeline = validHistory.slice(0, 8).map((r) => {
-    const odo = computeOdometerConsumption(
-      r.previousReading,
-      r.presentReading ?? r.currentReading,
-      r.consumption
-    );
+    const odo = resolveReadingOdometer(r);
     const m3 = odo.consumption;
     const bAmt = getReadingTotalAssessment(r, classification).totalBeforeDue;
     const varVsAvg = Number((m3 - districtAvgM3).toFixed(1));
@@ -220,7 +217,7 @@ function computeReportData(
       period: r.billingPeriod || 'N/A',
       date: r.readingDate || 'N/A',
       prev: odo.previousReading,
-      pres: odo.currentReading,
+      pres: odo.presentReading,
       curr: odo.currentReading,
       m3,
       varVsAvg,
@@ -809,7 +806,10 @@ export const MonthlyUsageReportModal: React.FC<MonthlyUsageReportModalProps> = (
                 </div>
                 <span className="text-[10px] text-blue-300 font-semibold block mt-1 font-mono tabular-nums">
                   {usageStats.currentReading
-                    ? `Prev ${formatOdometerReading(usageStats.currentReading.previousReading)} → Pres ${formatOdometerReading(usageStats.currentReading.presentReading ?? usageStats.currentReading.currentReading)} (Dial ${formatOdometerReading(usageStats.currentReading.currentReading)})`
+                    ? (() => {
+                        const curOdo = resolveReadingOdometer(usageStats.currentReading);
+                        return `Prev ${formatOdometerReading(curOdo.previousReading)} → Pres ${formatOdometerReading(curOdo.presentReading)} (Dial ${formatOdometerReading(curOdo.currentReading)})`;
+                      })()
                     : `Baseline Dial: ${formatOdometerReading(consumer.previousReading ?? 0)}`}
                 </span>
               </div>

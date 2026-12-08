@@ -760,157 +760,154 @@ export const RecordsArchiveView: React.FC<RecordsArchiveViewProps> = ({
     }
   };
 
+  const pendingConsumersCount = consumers.filter(
+    (c) =>
+      !c.accountNumber ||
+      c.accountNumber.trim() === '' ||
+      c.accountNumber.toUpperCase().startsWith('PENDING') ||
+      isPendingConsumerStatus(c.status)
+  ).length;
+  const unassignedMetersCount = meters.filter((m) => !m.linkedAccountNumber).length;
+  const pendingReadingsCount = readings.filter((r) => r.status !== 'verified').length;
+  const unpaidBillsCount = Math.max(0, bills.length - paidBills.length);
+
+  const activeSummaryItems: { label: string; value: string; tone?: string }[] =
+    recordsTab === 'consumers'
+      ? [
+          { label: 'Total Consumers', value: totalConsumers.toLocaleString() },
+          { label: 'Active Accounts', value: activeConsumers.toLocaleString(), tone: 'text-emerald-400' },
+          { label: 'Pending ID Issuance', value: pendingConsumersCount.toLocaleString(), tone: pendingConsumersCount > 0 ? 'text-amber-400' : 'text-slate-300' },
+        ]
+      : recordsTab === 'meters'
+        ? [
+            { label: 'Total Water Meters', value: totalMeters.toLocaleString() },
+            { label: 'Operational', value: activeMeters.toLocaleString(), tone: 'text-emerald-400' },
+            { label: 'Unassigned Stock', value: unassignedMetersCount.toLocaleString(), tone: 'text-sky-400' },
+          ]
+        : recordsTab === 'readings'
+          ? [
+              { label: 'Total Readings', value: totalReadings.toLocaleString() },
+              { label: 'Verified', value: verifiedReadings.toLocaleString(), tone: 'text-emerald-400' },
+              { label: 'Awaiting Verification', value: pendingReadingsCount.toLocaleString(), tone: pendingReadingsCount > 0 ? 'text-amber-400' : 'text-slate-300' },
+            ]
+          : recordsTab === 'bills'
+            ? [
+                { label: 'Total Issued Bills', value: bills.length.toLocaleString() },
+                { label: 'Paid / Settled', value: paidBills.length.toLocaleString(), tone: 'text-emerald-400' },
+                { label: 'Unpaid / Pending', value: unpaidBillsCount.toLocaleString(), tone: unpaidBillsCount > 0 ? 'text-amber-400' : 'text-slate-300' },
+              ]
+            : recordsTab === 'payments'
+              ? [
+                  { label: 'Official Receipts', value: paidBills.length.toLocaleString() },
+                  {
+                    label: 'Total Collected',
+                    value: `₱${totalCollectedAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+                    tone: 'text-emerald-400',
+                  },
+                  { label: 'Matching Filter', value: filteredPayments.length.toLocaleString(), tone: 'text-sky-400' },
+                ]
+              : [
+                  { label: 'Recorded Events', value: auditLogs.length.toLocaleString() },
+                  {
+                    label: 'Operators Logged',
+                    value: new Set(auditLogs.map((a) => a.userName).filter(Boolean)).size.toLocaleString(),
+                    tone: 'text-sky-400',
+                  },
+                  { label: 'Matching Filter', value: filteredAuditLogs.length.toLocaleString() },
+                ];
+
   return (
-    <div className="space-y-6" id="records-archive-view">
-      {/* 1. ARCHIVE CONTEXT STATS BAR */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6 gap-3">
-        <div className="bg-slate-900 border border-slate-800 rounded-xl px-4 py-3.5 flex flex-col justify-between min-w-0">
-          <div className="flex items-center justify-between gap-2 min-h-[18px] text-slate-400">
-            <span className="text-[11px] font-semibold uppercase tracking-wider truncate">Master Accounts</span>
-            <Building2 className="h-4 w-4 text-blue-400 shrink-0" />
+    <div className="space-y-4" id="records-archive-view">
+      {/* 1. CLEAN CONTEXTUAL SUMMARY BAR (Shows only metrics for the active tab) */}
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl px-5 py-4 grid grid-cols-1 sm:grid-cols-3 gap-4 sm:gap-0 sm:divide-x sm:divide-slate-800">
+        {activeSummaryItems.map((item, idx) => (
+          <div key={item.label} className={`${idx > 0 ? 'sm:pl-6' : ''} ${idx < activeSummaryItems.length - 1 ? 'sm:pr-6' : ''}`}>
+            <span className="block text-xs text-slate-400">{item.label}</span>
+            <span className={`block text-xl font-bold font-mono tabular-nums mt-0.5 ${item.tone || 'text-white'}`}>
+              {item.value}
+            </span>
           </div>
-          <div className="mt-2">
-            <div className="text-xl font-bold font-mono text-white tabular-nums leading-none">{totalConsumers.toLocaleString()}</div>
-            <div className="text-xs text-slate-400 font-mono tabular-nums mt-1.5">{activeConsumers} Active Connected</div>
-          </div>
-        </div>
-
-        <div className="bg-slate-900 border border-slate-800 rounded-xl px-4 py-3.5 flex flex-col justify-between min-w-0">
-          <div className="flex items-center justify-between gap-2 min-h-[18px] text-slate-400">
-            <span className="text-[11px] font-semibold uppercase tracking-wider truncate">Meters Tracked</span>
-            <Gauge className="h-4 w-4 text-cyan-400 shrink-0" />
-          </div>
-          <div className="mt-2">
-            <div className="text-xl font-bold font-mono text-white tabular-nums leading-none">{totalMeters.toLocaleString()}</div>
-            <div className="text-xs text-slate-400 font-mono tabular-nums mt-1.5">{activeMeters} Operational</div>
-          </div>
-        </div>
-
-        <div className="bg-slate-900 border border-slate-800 rounded-xl px-4 py-3.5 flex flex-col justify-between min-w-0">
-          <div className="flex items-center justify-between gap-2 min-h-[18px] text-slate-400">
-            <span className="text-[11px] font-semibold uppercase tracking-wider truncate">Field Readings</span>
-            <Activity className="h-4 w-4 text-emerald-400 shrink-0" />
-          </div>
-          <div className="mt-2">
-            <div className="text-xl font-bold font-mono text-emerald-400 tabular-nums leading-none">{totalReadings.toLocaleString()}</div>
-            <div className="text-xs text-slate-400 font-mono tabular-nums mt-1.5">{verifiedReadings} Verified Records</div>
-          </div>
-        </div>
-
-        <div className="bg-slate-900 border border-slate-800 rounded-xl px-4 py-3.5 flex flex-col justify-between min-w-0">
-          <div className="flex items-center justify-between gap-2 min-h-[18px] text-slate-400">
-            <span className="text-[11px] font-semibold uppercase tracking-wider truncate">Billed Assessments</span>
-            <Receipt className="h-4 w-4 text-sky-400 shrink-0" />
-          </div>
-          <div className="mt-2">
-            <div className="text-xl font-bold font-mono text-white tabular-nums leading-none">{bills.length.toLocaleString()}</div>
-            <div className="text-xs text-slate-400 font-mono tabular-nums mt-1.5">{bills.length - paidBills.length} Pending Collections</div>
-          </div>
-        </div>
-
-        <div className="bg-slate-900 border border-slate-800 rounded-xl px-4 py-3.5 flex flex-col justify-between min-w-0">
-          <div className="flex items-center justify-between gap-2 min-h-[18px] text-slate-400">
-            <span className="text-[11px] font-semibold uppercase tracking-wider truncate">Cash Collections</span>
-            <CreditCard className="h-4 w-4 text-emerald-400 shrink-0" />
-          </div>
-          <div className="mt-2">
-            <div className="text-xl font-bold font-mono text-emerald-400 tabular-nums leading-none truncate">₱{totalCollectedAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
-            <div className="text-xs text-emerald-300 font-mono tabular-nums mt-1.5">{paidBills.length} Valid Official Receipts</div>
-          </div>
-        </div>
-
-        <div className="bg-slate-900 border border-slate-800 rounded-xl px-4 py-3.5 flex flex-col justify-between min-w-0">
-          <div className="flex items-center justify-between gap-2 min-h-[18px] text-slate-400">
-            <span className="text-[11px] font-semibold uppercase tracking-wider truncate">Audit Security</span>
-            <ShieldCheck className="h-4 w-4 text-indigo-400 shrink-0" />
-          </div>
-          <div className="mt-2">
-            <div className="text-xl font-bold font-mono text-white tabular-nums leading-none">{auditLogs.length.toLocaleString()}</div>
-            <div className="text-xs text-slate-400 font-mono mt-1.5">Immutable System Events</div>
-          </div>
-        </div>
+        ))}
       </div>
 
-      {/* 2. REGULATORY ARCHIVE TOOLBAR */}
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3 shadow-xl">
-        <div className="flex flex-col sm:flex-row flex-1 items-stretch sm:items-center gap-3">
-          <div className="flex-1 max-w-xl w-full">
-            <SmartSearchBar
-              variant="dark"
-              value={searchQuery}
-              onChange={setSearchQuery}
-              resultCount={activeFilteredCount}
-              totalCount={activeTotalCount}
-              placeholder={`Smart search ${recordsTab} by name, account #, meter tag #, barangay, phone, or date...`}
-              id="records-archive-smart-search"
-            />
-          </div>
+      {/* 2. UNIFIED SEARCH, FILTER & EXPORT BAR + DATA TABLE */}
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
+        {/* Clean Toolbar */}
+        <div className="p-4 sm:px-5 border-b border-slate-800 flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
+          <div className="flex flex-col sm:flex-row flex-1 items-stretch sm:items-center gap-2.5">
+            <div className="flex-1 max-w-lg w-full">
+              <SmartSearchBar
+                variant="dark"
+                value={searchQuery}
+                onChange={setSearchQuery}
+                resultCount={activeFilteredCount}
+                totalCount={activeTotalCount}
+                placeholder={`Search ${recordsTab} by name, account #, meter #, barangay, or date...`}
+                id="records-archive-smart-search"
+              />
+            </div>
 
-          {recordsTab === 'consumers' && (
-            <div className="flex items-center space-x-2 shrink-0">
-              <Filter className="h-3.5 w-3.5 text-slate-400 hidden sm:block" />
+            {recordsTab === 'consumers' && (
               <select
                 value={classificationFilter}
                 onChange={(e) => setClassificationFilter(e.target.value as any)}
-                className="w-full sm:w-auto bg-slate-950 border border-slate-800 rounded-xl text-slate-200 text-xs font-bold py-2.5 px-3 focus:outline-none focus:border-blue-500 cursor-pointer"
+                aria-label="Filter by account type"
+                className="w-full sm:w-auto bg-slate-950 border border-slate-700/80 rounded-xl text-slate-200 text-sm py-2 px-3 focus:outline-none focus:border-sky-500 cursor-pointer"
               >
-                <option value="all">All Classifications</option>
-                <option value="Residential">Residential Only</option>
-                <option value="Commercial">Commercial Only</option>
+                <option value="all">All Account Types</option>
+                <option value="Residential">Residential</option>
+                <option value="Commercial">Commercial</option>
               </select>
-            </div>
-          )}
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 shrink-0">
+            <span className="text-xs font-mono tabular-nums text-slate-400 mr-1">
+              {activeFilteredCount} of {activeTotalCount}
+            </span>
+
+            <button
+              type="button"
+              onClick={() => handleDownloadArchivePdf('current_tab')}
+              disabled={isExportingPdf}
+              className="px-3.5 py-2 bg-blue-600 hover:bg-blue-500 text-white font-medium text-xs sm:text-sm rounded-xl transition inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-50"
+              title={`Download PDF of all ${activeFilteredCount} filtered records`}
+            >
+              <FileDown className="h-4 w-4 shrink-0" />
+              <span>{isExportingPdf ? 'Generating...' : 'PDF'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setArchivePrintState({ scope: 'current_tab' })}
+              className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-100 font-medium text-xs sm:text-sm rounded-xl border border-slate-700 transition inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              title={`Print all ${activeFilteredCount} filtered records in this tab`}
+            >
+              <Printer className="h-4 w-4 text-sky-400 shrink-0" />
+              <span>Print</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleExportCurrentView}
+              className="px-3.5 py-2 bg-slate-950 hover:bg-slate-800 text-slate-200 font-medium text-xs sm:text-sm rounded-xl border border-slate-800 transition inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <Download className="h-4 w-4 text-slate-400 shrink-0" />
+              <span>CSV</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setArchivePrintState({ scope: 'all_tabs' })}
+              className="px-3 py-2 bg-slate-950 hover:bg-slate-800 text-slate-300 hover:text-white font-medium text-xs sm:text-sm rounded-xl border border-slate-800 transition inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              title="Print all 6 archive modules together in one master document"
+            >
+              <Layers className="h-4 w-4 text-emerald-400 shrink-0" />
+              <span>Print All</span>
+            </button>
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2.5 shrink-0">
-          <span className="text-[11px] font-mono tabular-nums text-slate-400 mr-1">
-            Showing <strong className="text-white font-bold">{activeFilteredCount}</strong> of {activeTotalCount} entries
-          </span>
-
-          <button
-            type="button"
-            onClick={() => setArchivePrintState({ scope: 'current_tab' })}
-            className="px-3.5 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-100 font-bold text-xs uppercase tracking-wider rounded-xl border border-slate-700 transition flex items-center space-x-1.5 cursor-pointer shadow-sm whitespace-nowrap shrink-0"
-            title={`Print all ${activeFilteredCount} filtered records in the current tab`}
-          >
-            <Printer className="h-3.5 w-3.5 text-sky-400" />
-            <span>Print Tab ({activeFilteredCount})</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setArchivePrintState({ scope: 'all_tabs' })}
-            className="px-3.5 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs uppercase tracking-wider rounded-xl transition flex items-center space-x-1.5 cursor-pointer shadow-md whitespace-nowrap shrink-0"
-            title="Print all 6 archive modules together in one master document"
-          >
-            <Layers className="h-3.5 w-3.5 text-white" />
-            <span>Print All Records</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleDownloadArchivePdf('current_tab')}
-            disabled={isExportingPdf}
-            className="px-3.5 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs uppercase tracking-wider rounded-xl transition flex items-center space-x-1.5 cursor-pointer shadow-md whitespace-nowrap shrink-0 disabled:opacity-50"
-            title={`Download official PDF of all ${activeFilteredCount} filtered records in the current tab`}
-          >
-            <FileDown className="h-3.5 w-3.5 text-white" />
-            <span>{isExportingPdf ? 'Generating PDF...' : 'Download PDF'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleExportCurrentView}
-            className="px-4 py-2.5 bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs uppercase tracking-wider rounded-xl transition flex items-center space-x-1.5 cursor-pointer shadow-md whitespace-nowrap shrink-0"
-          >
-            <Download className="h-3.5 w-3.5 text-white" />
-            <span>Export CSV</span>
-          </button>
-        </div>
-      </div>
-
-      {/* 3. ARCHIVE DATA PRESENTATION */}
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
         {/* SUBTAB A: CONSUMERS ARCHIVE */}
         {recordsTab === 'consumers' && (() => {
           const safePage = Math.min(currentPage, Math.max(1, Math.ceil(filteredConsumers.length / 10)));
@@ -918,100 +915,81 @@ export const RecordsArchiveView: React.FC<RecordsArchiveViewProps> = ({
           return (
             <div>
               <div className="overflow-x-auto">
-                <table className="min-w-full text-xs text-left border-collapse">
-                  <thead className="bg-slate-950 text-slate-300 font-extrabold uppercase text-[11px] tracking-wider border-b border-slate-800">
+                <table className="min-w-full text-sm text-left">
+                  <thead className="bg-slate-950/60 text-slate-400 text-xs font-medium border-b border-slate-800">
                     <tr>
-                      <th className="px-5 py-3.5 border-r border-slate-800/80">Account #</th>
-                      <th className="px-5 py-3.5 border-r border-slate-800/80">Consumer Name</th>
-                      <th className="px-5 py-3.5 border-r border-slate-800/80">Barangay / Address</th>
-                      <th className="px-5 py-3.5 border-r border-slate-800/80">Assigned Meter #</th>
-                      <th className="px-5 py-3.5 border-r border-slate-800/80 text-center">Classification</th>
-                      <th className="px-5 py-3.5 text-center">Connection Status</th>
+                      <th className="px-5 py-3">Account #</th>
+                      <th className="px-5 py-3">Consumer Name</th>
+                      <th className="px-5 py-3">Service Address</th>
+                      <th className="px-5 py-3">Meter #</th>
+                      <th className="px-5 py-3">Account Type</th>
+                      <th className="px-5 py-3 text-right">Status</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-800/80 text-slate-200 font-medium bg-slate-900">
+                  <tbody className="divide-y divide-slate-800/70 text-slate-200">
                     {paginatedConsumers.map((c, cIdx) => {
-                      const isPending = !c.accountNumber || c.accountNumber.trim() === '' || c.accountNumber.toUpperCase().startsWith('PENDING') || c.accountNumber.toUpperCase() === 'PENDING ADMIN ISSUANCE' || isPendingConsumerStatus(c.status);
+                      const isPending =
+                        !c.accountNumber ||
+                        c.accountNumber.trim() === '' ||
+                        c.accountNumber.toUpperCase().startsWith('PENDING') ||
+                        c.accountNumber.toUpperCase() === 'PENDING ADMIN ISSUANCE' ||
+                        isPendingConsumerStatus(c.status);
+                      const statusText = isPending
+                        ? 'Pending ID'
+                        : c.status === 'active'
+                          ? 'Active'
+                          : c.status === 'Disconnection Notice' || (c.status as string) === 'disconnection_notice'
+                            ? 'Disconnection Notice'
+                            : c.status;
+                      const statusTone = isPending
+                        ? 'text-amber-400'
+                        : c.status === 'active'
+                          ? 'text-emerald-400'
+                          : 'text-rose-400';
+
                       return (
-                      <tr
-                        key={`rec-cons-${c.id || c.accountNumber || c.email || c.applicationNumber || 'cons'}-${cIdx}`}
-                        onClick={() => setSelectedArchiveRecord({ type: 'consumer', data: c })}
-                        title="Click row to open complete consumer archive record"
-                        className={`transition cursor-pointer ${isPending ? 'bg-amber-950/20 hover:bg-amber-950/40' : 'hover:bg-slate-800/70'}`}
-                      >
-                        <td className="px-5 py-3 font-mono font-bold border-r border-slate-800/80">
-                          {isPending ? (
-                            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/40 text-[11px] font-bold">
-                              <span className="w-1.5 h-1.5 rounded-full bg-amber-400"></span>
-                              <span>Pending ID</span>
-                            </span>
-                          ) : (
-                            <span className="text-sky-400">{c.accountNumber}</span>
-                          )}
-                        </td>
-                        <td className="px-5 py-3 border-r border-slate-800/80">
-                          <div className="flex items-center space-x-1.5">
-                            <span className="font-bold text-white">{c.name}</span>
-                            {isPending && (
-                              <span className="px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[9px] font-black uppercase">
-                                NEW
-                              </span>
+                        <tr
+                          key={`rec-cons-${c.id || c.accountNumber || c.email || c.applicationNumber || 'cons'}-${cIdx}`}
+                          onClick={() => setSelectedArchiveRecord({ type: 'consumer', data: c })}
+                          title="Click to inspect full consumer record"
+                          className="hover:bg-slate-800/50 transition cursor-pointer"
+                        >
+                          <td className="px-5 py-3.5 font-mono tabular-nums text-xs font-medium whitespace-nowrap">
+                            {isPending ? (
+                              <span className="text-amber-400">Pending ID</span>
+                            ) : (
+                              <span className="text-sky-400">{c.accountNumber}</span>
                             )}
-                          </div>
-                          {c.businessName && (
-                            <div className="text-[10px] text-slate-400 font-mono mt-0.5">
-                              DBA: {c.businessName}
-                            </div>
-                          )}
-                        </td>
-                        <td className="px-5 py-3 border-r border-slate-800/80">
-                          <div className="flex items-center space-x-1 text-slate-300">
-                            <MapPin className="h-3 w-3 text-slate-400 shrink-0" />
-                            <span className="truncate max-w-[220px]">{c.address}</span>
-                          </div>
-                        </td>
-                        <td className="px-5 py-3 font-mono font-bold text-slate-200 border-r border-slate-800/80">
-                          {c.meterNumber && c.meterNumber !== 'Pending' ? c.meterNumber : (
-                            <span className="text-amber-300 bg-amber-950/60 px-2 py-0.5 rounded border border-amber-800/80 text-[10px]">Pending Meter</span>
-                          )}
-                        </td>
-                        <td className="px-5 py-3 border-r border-slate-800/80 text-center">
-                          <div className="inline-flex flex-col items-center">
-                            <span className={`inline-flex items-center justify-center gap-1.5 min-w-[108px] px-2.5 py-1 text-[10px] font-black uppercase rounded border shadow-2xs ${
-                              c.consumerType === 'Commercial'
-                                ? 'bg-purple-950/80 text-purple-300 border-purple-800/80'
-                                : 'bg-emerald-950/80 text-emerald-300 border-emerald-800/80'
-                            }`}>
-                              {c.consumerType === 'Commercial' ? (
-                                <Building className="h-3 w-3 text-purple-400 shrink-0" />
-                              ) : (
-                                <Home className="h-3 w-3 text-emerald-400 shrink-0" />
-                              )}
-                              <span>{c.consumerType || 'Residential'}</span>
-                            </span>
-                          </div>
-                        </td>
-                        <td className="px-5 py-3 text-center">
-                          <span className={`px-2 py-0.5 text-[10px] font-extrabold uppercase border rounded ${
-                            isPending
-                              ? 'bg-amber-500/15 text-amber-300 border-amber-500/40 font-black'
-                              : c.status === 'active'
-                              ? 'bg-emerald-950/80 text-emerald-300 border-emerald-800/80'
-                              : c.status === 'Disconnection Notice' || (c.status as string) === 'disconnection_notice'
-                              ? 'bg-rose-950/80 text-rose-300 border-rose-800/80 shadow-2xs font-black'
-                              : 'bg-rose-950/80 text-rose-300 border-rose-800/80'
-                          }`}>
-                            {isPending ? 'PENDING ID' : c.status}
-                          </span>
-                        </td>
-                      </tr>
+                          </td>
+                          <td className="px-5 py-3.5">
+                            <div className="font-medium text-white">{c.name}</div>
+                            {c.businessName && (
+                              <div className="text-xs text-slate-400 mt-0.5">{c.businessName}</div>
+                            )}
+                          </td>
+                          <td className="px-5 py-3.5 text-slate-300 text-xs max-w-[260px] truncate">
+                            {c.address}
+                          </td>
+                          <td className="px-5 py-3.5 font-mono tabular-nums text-xs text-slate-300 whitespace-nowrap">
+                            {c.meterNumber && c.meterNumber !== 'Pending' ? (
+                              c.meterNumber
+                            ) : (
+                              <span className="text-amber-400">Pending</span>
+                            )}
+                          </td>
+                          <td className="px-5 py-3.5 text-xs text-slate-300 whitespace-nowrap">
+                            {c.consumerType || 'Residential'}
+                          </td>
+                          <td className="px-5 py-3.5 text-right whitespace-nowrap">
+                            <span className={`text-xs font-medium ${statusTone}`}>{statusText}</span>
+                          </td>
+                        </tr>
                       );
                     })}
                     {filteredConsumers.length === 0 && (
                       <tr>
-                        <td colSpan={6} className="px-6 py-12 text-center text-slate-400">
-                          <Database className="h-6 w-6 mx-auto mb-2 text-slate-500" />
-                          No archived consumers match the search query.
+                        <td colSpan={6} className="px-6 py-12 text-center text-sm text-slate-400">
+                          No consumers match your search.
                         </td>
                       </tr>
                     )}
@@ -1023,7 +1001,7 @@ export const RecordsArchiveView: React.FC<RecordsArchiveViewProps> = ({
                 totalItems={filteredConsumers.length}
                 pageSize={10}
                 onPageChange={setCurrentPage}
-                itemName="consumer records"
+                itemName="consumers"
               />
             </div>
           );
@@ -1036,56 +1014,65 @@ export const RecordsArchiveView: React.FC<RecordsArchiveViewProps> = ({
           return (
             <div>
               <div className="overflow-x-auto">
-                <table className="min-w-full text-xs text-left border-collapse">
-                  <thead className="bg-slate-950 text-slate-300 font-extrabold uppercase text-[11px] tracking-wider border-b border-slate-800">
+                <table className="min-w-full text-sm text-left">
+                  <thead className="bg-slate-950/60 text-slate-400 text-xs font-medium border-b border-slate-800">
                     <tr>
-                      <th className="px-5 py-3.5 border-r border-slate-800/80">Meter Tag Number</th>
-                      <th className="px-5 py-3.5 border-r border-slate-800/80">Manufacturer / Brand</th>
-                      <th className="px-5 py-3.5 border-r border-slate-800/80">Commissioning Date</th>
-                      <th className="px-5 py-3.5 border-r border-slate-800/80">Assigned Account</th>
-                      <th className="px-5 py-3.5 text-center">Operational State</th>
+                      <th className="px-5 py-3">Meter Tag #</th>
+                      <th className="px-5 py-3">Brand / Model</th>
+                      <th className="px-5 py-3">Installed Date</th>
+                      <th className="px-5 py-3">Assigned Account</th>
+                      <th className="px-5 py-3 text-right">Status</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-800/80 text-slate-200 font-medium bg-slate-900">
-                    {paginatedMeters.map((m, mIdx) => (
-                      <tr
-                        key={`rec-meter-${m.meterNumber || m.id || mIdx}`}
-                        onClick={() => setSelectedArchiveRecord({ type: 'meter', data: m })}
-                        title="Click row to open complete water meter record"
-                        className="hover:bg-slate-800/70 transition cursor-pointer"
-                      >
-                        <td className="px-5 py-3 font-mono font-bold text-white border-r border-slate-800/80">
-                          {m.meterNumber}
-                        </td>
-                        <td className="px-5 py-3 font-bold text-slate-200 border-r border-slate-800/80">
-                          {m.brand}
-                        </td>
-                        <td className="px-5 py-3 font-mono text-slate-400 border-r border-slate-800/80">
-                          {m.installationDate}
-                        </td>
-                        <td className="px-5 py-3 font-mono font-bold text-sky-400 border-r border-slate-800/80">
-                          {m.linkedAccountNumber || <span className="text-slate-500 font-normal">Unassigned</span>}
-                        </td>
-                        <td className="px-5 py-3 text-center">
-                          <span className={`px-2 py-0.5 text-[10px] font-extrabold uppercase border rounded ${
-                            m.status === 'active'
-                              ? 'bg-emerald-950/80 text-emerald-300 border-emerald-800/80'
-                              : m.status === 'maintenance'
-                              ? 'bg-amber-950/80 text-amber-300 border-amber-800/80'
-                              : m.status === 'inactive'
-                              ? 'bg-slate-800 text-slate-300 border-slate-700'
-                              : 'bg-rose-950/80 text-rose-300 border-rose-800/80'
-                          }`}>
-                            {m.status === 'maintenance' ? 'Under Maintenance' : m.status}
-                          </span>
-                        </td>
-                      </tr>
-                    ))}
+                  <tbody className="divide-y divide-slate-800/70 text-slate-200">
+                    {paginatedMeters.map((m, mIdx) => {
+                      const statusTone =
+                        m.status === 'active'
+                          ? 'text-emerald-400'
+                          : m.status === 'maintenance'
+                            ? 'text-amber-400'
+                            : m.status === 'inactive'
+                              ? 'text-slate-400'
+                              : 'text-rose-400';
+                      const statusLabel =
+                        m.status === 'maintenance'
+                          ? 'Under Maintenance'
+                          : m.status === 'active'
+                            ? 'Active'
+                            : m.status === 'inactive'
+                              ? 'Inactive'
+                              : m.status;
+                      return (
+                        <tr
+                          key={`rec-meter-${m.meterNumber || m.id || mIdx}`}
+                          onClick={() => setSelectedArchiveRecord({ type: 'meter', data: m })}
+                          title="Click to inspect full water meter record"
+                          className="hover:bg-slate-800/50 transition cursor-pointer"
+                        >
+                          <td className="px-5 py-3.5 font-mono tabular-nums text-xs font-medium text-white whitespace-nowrap">
+                            {m.meterNumber}
+                          </td>
+                          <td className="px-5 py-3.5 text-slate-200">{m.brand}</td>
+                          <td className="px-5 py-3.5 font-mono tabular-nums text-xs text-slate-400 whitespace-nowrap">
+                            {m.installationDate || '—'}
+                          </td>
+                          <td className="px-5 py-3.5 font-mono tabular-nums text-xs whitespace-nowrap">
+                            {m.linkedAccountNumber ? (
+                              <span className="text-sky-400">{m.linkedAccountNumber}</span>
+                            ) : (
+                              <span className="text-slate-500">Unassigned</span>
+                            )}
+                          </td>
+                          <td className="px-5 py-3.5 text-right whitespace-nowrap">
+                            <span className={`text-xs font-medium ${statusTone}`}>{statusLabel}</span>
+                          </td>
+                        </tr>
+                      );
+                    })}
                     {filteredMeters.length === 0 && (
                       <tr>
-                        <td colSpan={5} className="px-6 py-12 text-center text-slate-400">
-                          <Gauge className="h-6 w-6 mx-auto mb-2 text-slate-500" />
-                          No meters found matching your filter criteria.
+                        <td colSpan={5} className="px-6 py-12 text-center text-sm text-slate-400">
+                          No water meters match your search.
                         </td>
                       </tr>
                     )}
@@ -1110,96 +1097,96 @@ export const RecordsArchiveView: React.FC<RecordsArchiveViewProps> = ({
           return (
             <div>
               <div className="overflow-x-auto">
-                <table className="w-full text-xs text-left border-collapse min-w-[900px]">
-                  <thead className="bg-slate-950 text-slate-300 font-extrabold uppercase text-[11px] tracking-wider border-b border-slate-800">
+                <table className="w-full text-sm text-left min-w-[820px]">
+                  <thead className="bg-slate-950/60 text-slate-400 text-xs font-medium border-b border-slate-800">
                     <tr>
-                      <th className="px-4 py-3.5 border-r border-slate-800/80">Reading ID</th>
-                      <th className="px-4 py-3.5 border-r border-slate-800/80 min-w-[200px]">Consumer Account</th>
-                      <th className="px-4 py-3.5 border-r border-slate-800/80 text-center">Odometer Dial (Prev → Curr)</th>
-                      <th className="px-4 py-3.5 border-r border-slate-800/80 text-right">Volume (m³)</th>
-                      <th className="px-4 py-3.5 border-r border-slate-800/80">Reading Timestamp</th>
-                      <th className="px-4 py-3.5 border-r border-slate-800/80">Field Reader</th>
-                      <th className="px-4 py-3.5 text-center border-r border-slate-800/80">Audit Status</th>
-                      <th className="px-4 py-3.5 text-right">Actions</th>
+                      <th className="px-5 py-3">Consumer</th>
+                      <th className="px-4 py-3">Meter Dial</th>
+                      <th className="px-4 py-3 text-right">Usage</th>
+                      <th className="px-4 py-3">Date &amp; Reader</th>
+                      <th className="px-4 py-3">Status</th>
+                      <th className="px-5 py-3 text-right">Actions</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-800/80 text-slate-200 font-medium bg-slate-900">
-                    {paginatedReadings.map((r, rIdx) => (
-                      <tr
-                        key={`rec-reading-${r.id || rIdx}`}
-                        onClick={() => setSelectedArchiveRecord({ type: 'reading', data: r })}
-                        title="Click row to open complete meter reading record"
-                        className="hover:bg-slate-800/70 transition cursor-pointer"
-                      >
-                        <td className="px-4 py-3 font-mono font-bold text-slate-400 border-r border-slate-800/80">
-                          {r.id}
-                        </td>
-                        <td className="px-4 py-3 border-r border-slate-800/80">
-                          <span className="font-bold font-mono text-sky-400 block text-xs">{r.accountNumber}</span>
-                          <span className="text-white font-bold">{r.consumerName}</span>
-                        </td>
-                        <td className="px-4 py-3 font-mono tabular-nums text-slate-300 text-center border-r border-slate-800/80">
-                          {formatOdometerReading(r.previousReading)} → <strong className="text-white font-bold">{formatOdometerReading(r.currentReading)}</strong>
-                        </td>
-                        <td className="px-4 py-3 font-mono font-black text-sky-400 text-right border-r border-slate-800/80">
-                          {r.consumption} m³
-                        </td>
-                        <td className="px-4 py-3 text-slate-400 font-mono text-[11px] border-r border-slate-800/80">
-                          {r.readingDate}
-                        </td>
-                        <td className="px-4 py-3 font-bold text-slate-300 border-r border-slate-800/80">
-                          {r.meterReaderName || 'Field Reader'}
-                        </td>
-                        <td className="px-4 py-3 text-center border-r border-slate-800/80">
-                          <span className={`px-2 py-0.5 text-[10px] font-extrabold uppercase border rounded ${
-                            r.status === 'verified'
-                              ? 'bg-emerald-950/80 text-emerald-300 border-emerald-800/80'
-                              : r.status === 'pending'
-                              ? 'bg-amber-950/80 text-amber-300 border-amber-800/80'
-                              : 'bg-rose-950/80 text-rose-300 border-rose-800/80'
-                          }`}>
-                            {r.status}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3 text-right">
-                          <div className="flex items-center justify-end gap-1.5">
-                            {r.status !== 'verified' ? (
+                  <tbody className="divide-y divide-slate-800/70 text-slate-200">
+                    {paginatedReadings.map((r, rIdx) => {
+                      const statusTone =
+                        r.status === 'verified'
+                          ? 'text-emerald-400'
+                          : r.status === 'pending'
+                            ? 'text-amber-400'
+                            : 'text-rose-400';
+                      const statusLabel =
+                        r.status === 'verified'
+                          ? 'Verified'
+                          : r.status === 'pending'
+                            ? 'Pending'
+                            : r.status === 'flagged_abnormal'
+                              ? 'Flagged'
+                              : r.status;
+                      return (
+                        <tr
+                          key={`rec-reading-${r.id || rIdx}`}
+                          onClick={() => setSelectedArchiveRecord({ type: 'reading', data: r })}
+                          title="Click to inspect full meter reading record"
+                          className="hover:bg-slate-800/50 transition cursor-pointer"
+                        >
+                          <td className="px-5 py-3.5">
+                            <div className="font-medium text-white">{r.consumerName}</div>
+                            <div className="text-xs font-mono tabular-nums text-sky-400 mt-0.5">
+                              {r.accountNumber}
+                            </div>
+                          </td>
+                          <td className="px-4 py-3.5 font-mono tabular-nums text-xs text-slate-300 whitespace-nowrap">
+                            {formatOdometerReading(r.previousReading)} →{' '}
+                            <span className="text-white font-medium">
+                              {formatOdometerReading(r.currentReading)}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3.5 font-mono tabular-nums text-sm font-semibold text-sky-400 text-right whitespace-nowrap">
+                            {r.consumption} m³
+                          </td>
+                          <td className="px-4 py-3.5 text-xs">
+                            <div className="font-mono tabular-nums text-slate-300">{r.readingDate}</div>
+                            <div className="text-slate-500 mt-0.5">{r.meterReaderName || 'Field Reader'}</div>
+                          </td>
+                          <td className="px-4 py-3.5 whitespace-nowrap">
+                            <span className={`text-xs font-medium ${statusTone}`}>{statusLabel}</span>
+                          </td>
+                          <td className="px-5 py-3.5 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-2">
+                              {r.status !== 'verified' && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleVerifyReading(r.id, 'verified');
+                                  }}
+                                  className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white font-medium text-xs rounded-lg transition inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  <CheckCircle className="h-3.5 w-3.5" />
+                                  <span>Verify</span>
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  handleVerifyReading(r.id, 'verified');
+                                  handleDeleteReading(r.id);
                                 }}
-                                className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[10px] uppercase transition flex items-center space-x-1 cursor-pointer"
+                                className="px-2.5 py-1 text-rose-400 hover:text-rose-300 hover:bg-rose-500/10 font-medium text-xs rounded-lg transition cursor-pointer"
                               >
-                                <CheckCircle className="h-3 w-3" />
-                                <span>Verify</span>
+                                Delete
                               </button>
-                            ) : (
-                              <span className="text-[10px] text-emerald-300 font-bold bg-emerald-950/80 px-2 py-0.5 border border-emerald-800/80 flex items-center space-x-1">
-                                <Check className="h-3 w-3 text-emerald-400" />
-                                <span>Verified</span>
-                              </span>
-                            )}
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleDeleteReading(r.id);
-                              }}
-                              className="px-2 py-1 bg-rose-950/60 hover:bg-rose-900/80 text-rose-300 font-bold text-[10px] uppercase rounded border border-rose-800/60 transition cursor-pointer"
-                            >
-                              Delete
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
                     {filteredReadings.length === 0 && (
                       <tr>
-                        <td colSpan={8} className="px-6 py-12 text-center text-slate-400">
-                          <Activity className="h-6 w-6 mx-auto mb-2 text-slate-500" />
-                          No archived readings found.
+                        <td colSpan={6} className="px-6 py-12 text-center text-sm text-slate-400">
+                          No meter readings match your search.
                         </td>
                       </tr>
                     )}
@@ -1222,69 +1209,66 @@ export const RecordsArchiveView: React.FC<RecordsArchiveViewProps> = ({
           const safePage = Math.min(currentPage, Math.max(1, Math.ceil(filteredBills.length / 10)));
           const paginatedBills = filteredBills.slice((safePage - 1) * 10, safePage * 10);
           return (
-            <div className="w-full min-w-0">
-              <div className="w-full overflow-x-auto">
-                <table className="w-full min-w-[900px] table-fixed text-xs text-left border-collapse">
-                  <colgroup>
-                    <col className="w-[16%]" />
-                    <col className="w-[15%]" />
-                    <col className="w-[26%]" />
-                    <col className="w-[13%]" />
-                    <col className="w-[16%]" />
-                    <col className="w-[14%]" />
-                  </colgroup>
-                  <thead className="bg-slate-950 text-slate-300 font-extrabold uppercase text-[11px] tracking-wider border-b border-slate-800">
+            <div>
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[760px] text-sm text-left">
+                  <thead className="bg-slate-950/60 text-slate-400 text-xs font-medium border-b border-slate-800">
                     <tr>
-                      <th className="px-5 py-3.5 border-r border-slate-800/80 whitespace-nowrap">Billing Period</th>
-                      <th className="px-5 py-3.5 border-r border-slate-800/80 whitespace-nowrap">Account #</th>
-                      <th className="px-5 py-3.5 border-r border-slate-800/80 whitespace-nowrap">Consumer Name</th>
-                      <th className="px-5 py-3.5 border-r border-slate-800/80 text-right whitespace-nowrap">Volume (m³)</th>
-                      <th className="px-5 py-3.5 border-r border-slate-800/80 text-right whitespace-nowrap">Assessed Amount</th>
-                      <th className="px-5 py-3.5 text-center whitespace-nowrap">Settlement Status</th>
+                      <th className="px-5 py-3">Billing Month</th>
+                      <th className="px-5 py-3">Consumer</th>
+                      <th className="px-5 py-3 text-right">Usage</th>
+                      <th className="px-5 py-3 text-right">Bill Amount</th>
+                      <th className="px-5 py-3 text-right">Payment Status</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-800/80 text-slate-200 font-medium bg-slate-900">
+                  <tbody className="divide-y divide-slate-800/70 text-slate-200">
                     {paginatedBills.map((r, bIdx) => {
                       const totalBill = calculateCostOf(r, r.classification);
+                      const payStatus = r.paymentStatus || 'unpaid';
+                      const payTone =
+                        payStatus === 'paid'
+                          ? 'text-emerald-400'
+                          : payStatus === 'partial'
+                            ? 'text-sky-400'
+                            : 'text-amber-400';
+                      const payLabel =
+                        payStatus === 'paid'
+                          ? 'Paid'
+                          : payStatus === 'partial'
+                            ? 'Partial'
+                            : 'Unpaid';
                       return (
                         <tr
                           key={`rec-bill-${r.id || bIdx}`}
                           onClick={() => setSelectedArchiveRecord({ type: 'bill', data: r })}
-                          title="Click row to open complete bill record"
-                          className="hover:bg-slate-800/70 transition cursor-pointer"
+                          title="Click to inspect full bill details"
+                          className="hover:bg-slate-800/50 transition cursor-pointer"
                         >
-                          <td className="px-5 py-3.5 font-mono tabular-nums font-bold text-white border-r border-slate-800/80 truncate" title={r.billingPeriod || 'Current Period'}>
+                          <td className="px-5 py-3.5 text-slate-200 whitespace-nowrap">
                             {r.billingPeriod || 'Current Period'}
                           </td>
-                          <td className="px-5 py-3.5 font-mono tabular-nums font-bold text-sky-400 border-r border-slate-800/80 truncate" title={r.accountNumber}>
-                            {r.accountNumber}
+                          <td className="px-5 py-3.5">
+                            <div className="font-medium text-white">{r.consumerName}</div>
+                            <div className="text-xs font-mono tabular-nums text-sky-400 mt-0.5">
+                              {r.accountNumber}
+                            </div>
                           </td>
-                          <td className="px-5 py-3.5 font-bold text-white border-r border-slate-800/80 truncate" title={r.consumerName}>
-                            {r.consumerName}
-                          </td>
-                          <td className="px-5 py-3.5 font-mono tabular-nums font-bold text-slate-300 text-right border-r border-slate-800/80 whitespace-nowrap">
+                          <td className="px-5 py-3.5 font-mono tabular-nums text-xs text-slate-300 text-right whitespace-nowrap">
                             {r.consumption} m³
                           </td>
-                          <td className="px-5 py-3.5 font-mono tabular-nums font-black text-white text-right border-r border-slate-800/80 whitespace-nowrap">
+                          <td className="px-5 py-3.5 font-mono tabular-nums font-semibold text-white text-right whitespace-nowrap">
                             ₱{totalBill.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                           </td>
-                          <td className="px-5 py-3.5 text-center whitespace-nowrap">
-                            <span className={`px-2 py-0.5 text-[10px] font-extrabold uppercase border rounded ${
-                              r.paymentStatus === 'paid'
-                                ? 'bg-emerald-950/80 text-emerald-300 border-emerald-800/80'
-                                : 'bg-amber-950/80 text-amber-300 border-amber-800/80'
-                            }`}>
-                              {r.paymentStatus || 'unpaid'}
-                            </span>
+                          <td className="px-5 py-3.5 text-right whitespace-nowrap">
+                            <span className={`text-xs font-medium ${payTone}`}>{payLabel}</span>
                           </td>
                         </tr>
                       );
                     })}
                     {filteredBills.length === 0 && (
                       <tr>
-                        <td colSpan={6} className="px-6 py-12 text-center text-slate-400">
-                          <Receipt className="h-6 w-6 mx-auto mb-2 text-slate-500" />
-                          No assessed bills found matching query.
+                        <td colSpan={5} className="px-6 py-12 text-center text-sm text-slate-400">
+                          No water bills match your search.
                         </td>
                       </tr>
                     )}
@@ -1307,53 +1291,47 @@ export const RecordsArchiveView: React.FC<RecordsArchiveViewProps> = ({
           const safePage = Math.min(currentPage, Math.max(1, Math.ceil(filteredPayments.length / 10)));
           const paginatedPayments = filteredPayments.slice((safePage - 1) * 10, safePage * 10);
           return (
-            <div className="w-full min-w-0">
-              <div className="w-full overflow-x-auto">
-                <table className="w-full min-w-[900px] table-fixed text-xs text-left border-collapse">
-                  <colgroup>
-                    <col className="w-[17%]" />
-                    <col className="w-[15%]" />
-                    <col className="w-[15%]" />
-                    <col className="w-[24%]" />
-                    <col className="w-[14%]" />
-                    <col className="w-[15%]" />
-                  </colgroup>
-                  <thead className="bg-slate-950 text-slate-300 font-extrabold uppercase text-[11px] tracking-wider border-b border-slate-800">
+            <div>
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[780px] text-sm text-left">
+                  <thead className="bg-slate-950/60 text-slate-400 text-xs font-medium border-b border-slate-800">
                     <tr>
-                      <th className="px-5 py-3.5 border-r border-slate-800/80 whitespace-nowrap">Official Receipt #</th>
-                      <th className="px-5 py-3.5 border-r border-slate-800/80 whitespace-nowrap">Payment Date</th>
-                      <th className="px-5 py-3.5 border-r border-slate-800/80 whitespace-nowrap">Account #</th>
-                      <th className="px-5 py-3.5 border-r border-slate-800/80 whitespace-nowrap">Consumer Name</th>
-                      <th className="px-5 py-3.5 border-r border-slate-800/80 whitespace-nowrap">Payment Instrument</th>
-                      <th className="px-5 py-3.5 text-right whitespace-nowrap">Settled Amount</th>
+                      <th className="px-5 py-3">Receipt #</th>
+                      <th className="px-5 py-3">Date Paid</th>
+                      <th className="px-5 py-3">Consumer</th>
+                      <th className="px-5 py-3">Method</th>
+                      <th className="px-5 py-3 text-right">Amount Paid</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-800/80 text-slate-200 font-medium bg-slate-900">
+                  <tbody className="divide-y divide-slate-800/70 text-slate-200">
                     {paginatedPayments.map((r, pIdx) => {
-                      const totalBill = r.paidAmount && r.paidAmount > 0 ? r.paidAmount : calculateCostOf(r, r.classification);
+                      const totalBill =
+                        r.paidAmount && r.paidAmount > 0
+                          ? r.paidAmount
+                          : calculateCostOf(r, r.classification);
                       return (
                         <tr
                           key={`rec-paid-${r.id || r.transactionId || r.orNumber || pIdx}`}
                           onClick={() => setSelectedArchiveRecord({ type: 'payment', data: r })}
-                          title="Click row to open complete payment receipt record"
-                          className="hover:bg-slate-800/70 transition cursor-pointer"
+                          title="Click to inspect full payment receipt"
+                          className="hover:bg-slate-800/50 transition cursor-pointer"
                         >
-                          <td className="px-5 py-3.5 font-mono tabular-nums font-bold text-emerald-400 border-r border-slate-800/80 truncate">
+                          <td className="px-5 py-3.5 font-mono tabular-nums text-xs font-medium text-emerald-400 whitespace-nowrap">
                             {r.orNumber || r.transactionId || r.paymentReference || 'OR-OFFICIAL'}
                           </td>
-                          <td className="px-5 py-3.5 text-slate-300 font-mono tabular-nums border-r border-slate-800/80 whitespace-nowrap">
+                          <td className="px-5 py-3.5 font-mono tabular-nums text-xs text-slate-300 whitespace-nowrap">
                             {r.paymentDate || r.readingDate}
                           </td>
-                          <td className="px-5 py-3.5 font-mono tabular-nums font-bold text-sky-400 border-r border-slate-800/80 truncate">
-                            {r.accountNumber}
+                          <td className="px-5 py-3.5">
+                            <div className="font-medium text-white">{r.consumerName}</div>
+                            <div className="text-xs font-mono tabular-nums text-sky-400 mt-0.5">
+                              {r.accountNumber}
+                            </div>
                           </td>
-                          <td className="px-5 py-3.5 font-bold text-white border-r border-slate-800/80 truncate" title={r.consumerName}>
-                            {r.consumerName}
-                          </td>
-                          <td className="px-5 py-3.5 font-bold text-slate-300 border-r border-slate-800/80 truncate">
+                          <td className="px-5 py-3.5 text-xs text-slate-300 whitespace-nowrap">
                             {r.paymentMethod || 'Cash'}
                           </td>
-                          <td className="px-5 py-3.5 font-mono tabular-nums font-black text-emerald-400 text-right whitespace-nowrap">
+                          <td className="px-5 py-3.5 font-mono tabular-nums font-semibold text-emerald-400 text-right whitespace-nowrap">
                             ₱{totalBill.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                           </td>
                         </tr>
@@ -1361,9 +1339,8 @@ export const RecordsArchiveView: React.FC<RecordsArchiveViewProps> = ({
                     })}
                     {filteredPayments.length === 0 && (
                       <tr>
-                        <td colSpan={6} className="px-6 py-12 text-center text-slate-400">
-                          <CreditCard className="h-6 w-6 mx-auto mb-2 text-slate-500" />
-                          No payment receipts found matching query.
+                        <td colSpan={5} className="px-6 py-12 text-center text-sm text-slate-400">
+                          No payment receipts match your search.
                         </td>
                       </tr>
                     )}
@@ -1381,53 +1358,48 @@ export const RecordsArchiveView: React.FC<RecordsArchiveViewProps> = ({
           );
         })()}
 
-        {/* SUBTAB F: SECURITY AUDIT */}
+        {/* SUBTAB F: ACTIVITY LOG / SECURITY AUDIT */}
         {recordsTab === 'audit' && (() => {
           const safePage = Math.min(currentPage, Math.max(1, Math.ceil(filteredAuditLogs.length / 10)));
           const paginatedAuditLogs = filteredAuditLogs.slice((safePage - 1) * 10, safePage * 10);
           return (
             <div>
               <div className="overflow-x-auto">
-                <table className="min-w-full text-xs text-left border-collapse">
-                  <thead className="bg-slate-950 text-slate-300 font-extrabold uppercase text-[11px] tracking-wider border-b border-slate-800">
+                <table className="min-w-full text-sm text-left">
+                  <thead className="bg-slate-950/60 text-slate-400 text-xs font-medium border-b border-slate-800">
                     <tr>
-                      <th className="px-5 py-3.5 border-r border-slate-800/80">Audit Timestamp</th>
-                      <th className="px-5 py-3.5 border-r border-slate-800/80">User Operator</th>
-                      <th className="px-5 py-3.5 border-r border-slate-800/80">Action Code</th>
-                      <th className="px-5 py-3.5 border-r border-slate-800/80">Operation Details</th>
-                      <th className="px-5 py-3.5 text-right">Host IP</th>
+                      <th className="px-5 py-3">Date &amp; Time</th>
+                      <th className="px-5 py-3">User</th>
+                      <th className="px-5 py-3">Action</th>
+                      <th className="px-5 py-3">Details</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-800/80 text-slate-200 font-medium bg-slate-900">
+                  <tbody className="divide-y divide-slate-800/70 text-slate-200">
                     {paginatedAuditLogs.map((log, lIdx) => (
                       <tr
                         key={`rec-audit-${log.id || `${log.timestamp}-${lIdx}`}`}
                         onClick={() => setSelectedArchiveRecord({ type: 'audit', data: log })}
-                        title="Click row to open complete security audit entry"
-                        className="hover:bg-slate-800/70 transition cursor-pointer"
+                        title="Click to inspect full activity log entry"
+                        className="hover:bg-slate-800/50 transition cursor-pointer"
                       >
-                        <td className="px-5 py-3 font-mono text-slate-400 text-[11px] border-r border-slate-800/80">
+                        <td className="px-5 py-3.5 font-mono tabular-nums text-xs text-slate-400 whitespace-nowrap">
                           {new Date(log.timestamp).toLocaleString()}
                         </td>
-                        <td className="px-5 py-3 font-bold text-white border-r border-slate-800/80">
+                        <td className="px-5 py-3.5 font-medium text-white whitespace-nowrap">
                           {log.userName}
                         </td>
-                        <td className="px-5 py-3 font-mono font-bold text-sky-400 border-r border-slate-800/80">
+                        <td className="px-5 py-3.5 text-xs font-medium text-sky-400 whitespace-nowrap">
                           {log.action}
                         </td>
-                        <td className="px-5 py-3 text-slate-300 border-r border-slate-800/80">
+                        <td className="px-5 py-3.5 text-xs text-slate-300 max-w-md truncate">
                           {log.details}
-                        </td>
-                        <td className="px-5 py-3 text-right font-mono text-slate-400 text-[11px]">
-                          {log.ipAddress}
                         </td>
                       </tr>
                     ))}
                     {filteredAuditLogs.length === 0 && (
                       <tr>
-                        <td colSpan={5} className="px-6 py-12 text-center text-slate-400">
-                          <ShieldCheck className="h-6 w-6 mx-auto mb-2 text-slate-500" />
-                          No security audit log entries match the query.
+                        <td colSpan={4} className="px-6 py-12 text-center text-sm text-slate-400">
+                          No activity log entries match your search.
                         </td>
                       </tr>
                     )}
@@ -1439,7 +1411,7 @@ export const RecordsArchiveView: React.FC<RecordsArchiveViewProps> = ({
                 totalItems={filteredAuditLogs.length}
                 pageSize={10}
                 onPageChange={setCurrentPage}
-                itemName="audit log entries"
+                itemName="activity entries"
               />
             </div>
           );
@@ -1451,38 +1423,90 @@ export const RecordsArchiveView: React.FC<RecordsArchiveViewProps> = ({
         const { type, data } = selectedArchiveRecord;
         const modalTitle =
           type === 'consumer'
-            ? 'Consumer Account Archive Details'
+            ? 'Consumer Account Details'
             : type === 'meter'
-            ? 'Water Meter Registry Details'
-            : type === 'reading'
-            ? 'Meter Reading Record Details'
-            : type === 'bill'
-            ? 'Assessed Bill Statement Details'
-            : type === 'payment'
-            ? 'Payment Receipt Record Details'
-            : 'Security Audit Log Entry';
-
-        const eyebrowLabel =
-          type === 'consumer'
-            ? 'Archive · Consumer Account'
-            : type === 'meter'
-            ? 'Archive · Meter Asset'
-            : type === 'reading'
-            ? 'Archive · Reading Trail'
-            : type === 'bill'
-            ? 'Archive · Assessed Bill'
-            : type === 'payment'
-            ? 'Archive · Official Receipt'
-            : 'Archive · Security Audit';
+              ? 'Water Meter Details'
+              : type === 'reading'
+                ? 'Meter Reading Details'
+                : type === 'bill'
+                  ? 'Water Bill Details'
+                  : type === 'payment'
+                    ? 'Payment Receipt Details'
+                    : 'Activity Log Details';
 
         const recordIdentifier =
           type === 'consumer'
             ? data.accountNumber || data.applicationNumber || 'Pending ID'
             : type === 'meter'
-            ? `Meter Tag #${data.meterNumber}`
-            : type === 'audit'
-            ? new Date(data.timestamp).toLocaleString()
-            : `Record #${data.orNumber || data.transactionId || data.id || 'N/A'}`;
+              ? `Meter #${data.meterNumber}`
+              : type === 'audit'
+                ? new Date(data.timestamp).toLocaleString()
+                : `#${data.orNumber || data.transactionId || data.id || 'N/A'}`;
+
+        const detailRows: { label: string; value: string; mono?: boolean; tone?: string; fullWidth?: boolean }[] =
+          type === 'consumer'
+            ? [
+                { label: 'Consumer Name', value: data.name || 'N/A' },
+                { label: 'Account Number', value: data.accountNumber || 'Pending ID', mono: true, tone: 'text-sky-400' },
+                { label: 'Meter Number', value: data.meterNumber || 'Pending Meter', mono: true },
+                { label: 'Account Type', value: data.consumerType || 'Residential' },
+                { label: 'Mobile Number', value: data.contactNumber || 'N/A', mono: true },
+                { label: 'Email Address', value: data.email || 'N/A' },
+                { label: 'Service Address', value: data.address || 'N/A', fullWidth: true },
+                { label: 'Status', value: String(data.status || 'active'), tone: data.status === 'active' ? 'text-emerald-400' : 'text-amber-400' },
+                ...(data.applicationNumber ? [{ label: 'Application Number', value: data.applicationNumber, mono: true }] : []),
+              ]
+            : type === 'meter'
+              ? [
+                  { label: 'Meter Tag Number', value: data.meterNumber || 'N/A', mono: true },
+                  { label: 'Brand / Manufacturer', value: data.brand || 'N/A' },
+                  { label: 'Installed Date', value: data.installationDate || 'N/A', mono: true },
+                  { label: 'Assigned Account', value: data.linkedAccountNumber || 'Unassigned', mono: true, tone: 'text-sky-400' },
+                  { label: 'Status', value: data.status === 'maintenance' ? 'Under Maintenance' : String(data.status || 'active') },
+                  { label: 'Last Dial Reading', value: formatOdometerReading(data.lastReadingValue ?? 0), mono: true },
+                  ...(data.remarks ? [{ label: 'Remarks', value: data.remarks, fullWidth: true }] : []),
+                ]
+              : type === 'audit'
+                ? [
+                    { label: 'User', value: data.userName || 'System' },
+                    { label: 'Action', value: data.action || 'Event', tone: 'text-sky-400' },
+                    { label: 'Timestamp', value: new Date(data.timestamp).toLocaleString(), mono: true },
+                    { label: 'Client IP', value: data.ipAddress || '127.0.0.1', mono: true },
+                    { label: 'Details', value: data.details || '—', fullWidth: true },
+                  ]
+                : (() => {
+                    const assessment = getReadingTotalAssessment(
+                      data,
+                      data.classification === 'Commercial' ? 'Commercial' : 'Residential'
+                    );
+                    return [
+                      { label: 'Consumer Name', value: data.consumerName || 'N/A' },
+                      { label: 'Account Number', value: `#${data.accountNumber || 'N/A'}`, mono: true, tone: 'text-sky-400' },
+                      { label: 'Billing Month', value: data.billingPeriod || 'Current Period' },
+                      { label: 'Meter Number', value: data.meterNumber || 'N/A', mono: true },
+                      {
+                        label: 'Meter Dial',
+                        value: `${formatOdometerReading(data.previousReading)} → ${formatOdometerReading(data.currentReading)}`,
+                        mono: true,
+                      },
+                      {
+                        label: 'Consumption',
+                        value: `${data.consumption ?? 0} m³ (${data.classification || 'Residential'})`,
+                        mono: true,
+                        tone: 'text-sky-400',
+                      },
+                      { label: 'Basic Water Charge', value: `₱${assessment.basicCharge.toFixed(2)}`, mono: true },
+                      { label: '2% Franchise Tax', value: `₱${assessment.franchiseTax.toFixed(2)}`, mono: true },
+                      { label: 'Total Assessed Amount', value: `₱${calculateCostOf(data, data.classification).toFixed(2)}`, mono: true, tone: 'text-white' },
+                      { label: 'Late Penalty (After Due)', value: `+₱${assessment.penaltyAmount.toFixed(2)}`, mono: true, tone: 'text-amber-400' },
+                      { label: 'Status', value: String(data.paymentStatus || data.status || 'unpaid') },
+                      { label: 'Date Recorded', value: data.paymentDate || data.readingDate || 'N/A', mono: true },
+                      ...(data.orNumber || data.transactionId
+                        ? [{ label: 'Receipt / Ref #', value: data.orNumber || data.transactionId, mono: true, tone: 'text-emerald-400' }]
+                        : []),
+                      ...(data.notes ? [{ label: 'Notes', value: data.notes, fullWidth: true }] : []),
+                    ];
+                  })();
 
         return (
           <Modal
@@ -1495,236 +1519,55 @@ export const RecordsArchiveView: React.FC<RecordsArchiveViewProps> = ({
             <ModalHeader
               tone="info"
               icon={<Database className="h-4 w-4" />}
-              eyebrow={`${eyebrowLabel} · ${recordIdentifier}`}
+              eyebrow={<span className="font-mono tabular-nums">{recordIdentifier}</span>}
               title={modalTitle}
               onClose={() => setSelectedArchiveRecord(null)}
             />
 
             <ModalBody>
-                {type === 'consumer' && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-950/75 border border-slate-800 rounded-xl px-4 py-3 text-xs">
-                    <div>
-                      <span className="text-[11px] font-semibold text-slate-400 block">Consumer Name</span>
-                      <span className="text-[13.5px] font-bold text-white mt-0.5 block">{data.name}</span>
-                    </div>
-                    <div>
-                      <span className="text-[11px] font-semibold text-slate-400 block">Official Account #</span>
-                      <span className="text-[13.5px] font-mono tabular-nums font-bold text-sky-400 mt-0.5 block">
-                        {data.accountNumber || 'Pending ID'}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-[11px] font-semibold text-slate-400 block">Assigned Meter Tag #</span>
-                      <span className="text-[13.5px] font-mono tabular-nums font-bold text-white mt-0.5 block">
-                        {data.meterNumber || 'Pending Meter'}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-[11px] font-semibold text-slate-400 block">Classification</span>
-                      <span className="text-[13.5px] font-semibold text-slate-200 mt-0.5 block">{data.consumerType || 'Residential'}</span>
-                    </div>
-                    <div>
-                      <span className="text-[11px] font-semibold text-slate-400 block">Contact Number</span>
-                      <span className="text-[13.5px] font-mono tabular-nums text-slate-200 mt-0.5 block">{data.contactNumber || 'N/A'}</span>
-                    </div>
-                    <div>
-                      <span className="text-[11px] font-semibold text-slate-400 block">Email Address</span>
-                      <span className="text-[13.5px] text-slate-200 mt-0.5 block break-all">{data.email || 'N/A'}</span>
-                    </div>
-                    <div className="sm:col-span-2">
-                      <span className="text-[11px] font-semibold text-slate-400 block">Registered Service Address</span>
-                      <span className="text-[13.5px] text-slate-200 mt-0.5 block leading-relaxed">{data.address}</span>
-                    </div>
-                    <div>
-                      <span className="text-[11px] font-semibold text-slate-400 block">Connection Status</span>
-                      <span className="text-[13.5px] font-bold uppercase text-emerald-400 mt-0.5 block">{data.status}</span>
-                    </div>
-                    {data.applicationNumber && (
-                      <div>
-                        <span className="text-[11px] font-semibold text-slate-400 block">Application #</span>
-                        <span className="text-[13.5px] font-mono tabular-nums text-sky-300 mt-0.5 block">{data.applicationNumber}</span>
-                      </div>
-                    )}
+              <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3.5 text-sm">
+                {detailRows.map((row) => (
+                  <div key={row.label} className={row.fullWidth ? 'sm:col-span-2 pt-2 border-t border-slate-800' : ''}>
+                    <dt className="text-xs text-slate-400">{row.label}</dt>
+                    <dd
+                      className={`mt-0.5 font-medium break-words ${row.mono ? 'font-mono tabular-nums' : ''} ${
+                        row.tone || 'text-slate-100'
+                      }`}
+                    >
+                      {row.value}
+                    </dd>
                   </div>
-                )}
+                ))}
+              </dl>
+            </ModalBody>
 
-                {type === 'meter' && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-950/75 border border-slate-800 rounded-xl px-4 py-3 text-xs">
-                    <div>
-                      <span className="text-[11px] font-semibold text-slate-400 block">Meter Tag Number</span>
-                      <span className="text-[13.5px] font-mono tabular-nums font-bold text-white mt-0.5 block">{data.meterNumber}</span>
-                    </div>
-                    <div>
-                      <span className="text-[11px] font-semibold text-slate-400 block">Brand / Manufacturer</span>
-                      <span className="text-[13.5px] font-semibold text-slate-200 mt-0.5 block">{data.brand}</span>
-                    </div>
-                    <div>
-                      <span className="text-[11px] font-semibold text-slate-400 block">Commissioning Date</span>
-                      <span className="text-[13.5px] font-mono tabular-nums text-slate-200 mt-0.5 block">{data.installationDate || 'N/A'}</span>
-                    </div>
-                    <div>
-                      <span className="text-[11px] font-semibold text-slate-400 block">Assigned Account #</span>
-                      <span className="text-[13.5px] font-mono tabular-nums font-bold text-sky-400 mt-0.5 block">
-                        {data.linkedAccountNumber || 'Unassigned'}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-[11px] font-semibold text-slate-400 block">Operational Status</span>
-                      <span className="text-[13.5px] font-bold uppercase text-emerald-400 mt-0.5 block">{data.status}</span>
-                    </div>
-                    <div>
-                      <span className="text-[11px] font-semibold text-slate-400 block">Last Odometer Dial</span>
-                      <span className="text-[13.5px] font-mono tabular-nums font-bold text-white mt-0.5 block">
-                        {formatOdometerReading(data.lastReadingValue ?? 0)}
-                      </span>
-                    </div>
-                    {data.remarks && (
-                      <div className="sm:col-span-2">
-                        <span className="text-[11px] font-semibold text-slate-400 block">Remarks</span>
-                        <span className="text-[13.5px] text-slate-200 mt-0.5 block leading-relaxed">{data.remarks}</span>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {(type === 'reading' || type === 'bill' || type === 'payment') && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-950/75 border border-slate-800 rounded-xl px-4 py-3 text-xs">
-                    <div>
-                      <span className="text-[11px] font-semibold text-slate-400 block">Consumer Name</span>
-                      <span className="text-[13.5px] font-bold text-white mt-0.5 block">{data.consumerName}</span>
-                    </div>
-                    <div>
-                      <span className="text-[11px] font-semibold text-slate-400 block">Account Number</span>
-                      <span className="text-[13.5px] font-mono tabular-nums font-bold text-sky-400 mt-0.5 block">#{data.accountNumber}</span>
-                    </div>
-                    <div>
-                      <span className="text-[11px] font-semibold text-slate-400 block">Billing Period</span>
-                      <span className="text-[13.5px] font-semibold text-slate-200 mt-0.5 block">{data.billingPeriod || 'Current Period'}</span>
-                    </div>
-                    <div>
-                      <span className="text-[11px] font-semibold text-slate-400 block">Meter Tag Number</span>
-                      <span className="text-[13.5px] font-mono tabular-nums font-bold text-white mt-0.5 block">{data.meterNumber || 'N/A'}</span>
-                    </div>
-                    <div>
-                      <span className="text-[11px] font-semibold text-slate-400 block">Odometer Dial (00000–99999)</span>
-                      <span className="text-[13.5px] font-mono tabular-nums text-slate-200 mt-0.5 block">
-                        Prev {formatOdometerReading(data.previousReading)} → Curr {formatOdometerReading(data.currentReading)}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-[11px] font-semibold text-slate-400 block">
-                        Consumption ({data.classification || 'Residential'} · LWUA Progressive)
-                      </span>
-                      <span className="text-[13.5px] font-mono tabular-nums font-bold text-sky-400 mt-0.5 block">{data.consumption} m³</span>
-                    </div>
-                    <div>
-                      <span className="text-[11px] font-semibold text-slate-400 block">Basic Water Charge</span>
-                      <span className="text-[13.5px] font-mono tabular-nums font-bold text-slate-200 mt-0.5 block">
-                        ₱{getReadingTotalAssessment(data, data.classification === 'Commercial' ? 'Commercial' : 'Residential').basicCharge.toFixed(2)}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-[11px] font-semibold text-slate-400 block">2% Franchise Tax</span>
-                      <span className="text-[13.5px] font-mono tabular-nums font-bold text-indigo-300 mt-0.5 block">
-                        ₱{getReadingTotalAssessment(data, data.classification === 'Commercial' ? 'Commercial' : 'Residential').franchiseTax.toFixed(2)}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-[11px] font-semibold text-slate-400 block">Total Assessed Amount</span>
-                      <span className="text-[13.5px] font-mono tabular-nums font-bold text-white mt-0.5 block">
-                        ₱{calculateCostOf(data, data.classification).toFixed(2)}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-[11px] font-semibold text-slate-400 block">Late Penalty (10% After Due)</span>
-                      <span className="text-[13.5px] font-mono tabular-nums font-bold text-amber-300 mt-0.5 block">
-                        +₱{getReadingTotalAssessment(data, data.classification === 'Commercial' ? 'Commercial' : 'Residential').penaltyAmount.toFixed(2)}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-[11px] font-semibold text-slate-400 block">Settlement Status</span>
-                      <span className="text-[13.5px] font-bold uppercase text-emerald-400 mt-0.5 block">
-                        {data.paymentStatus || data.status || 'unpaid'}
-                      </span>
-                    </div>
-                    {(data.orNumber || data.transactionId) && (
-                      <div>
-                        <span className="text-[11px] font-semibold text-slate-400 block">OR / Reference #</span>
-                        <span className="text-[13.5px] font-mono tabular-nums text-emerald-300 mt-0.5 block">
-                          {data.orNumber || data.transactionId}
-                        </span>
-                      </div>
-                    )}
-                    <div>
-                      <span className="text-[11px] font-semibold text-slate-400 block">Date Recorded</span>
-                      <span className="text-[13.5px] font-mono tabular-nums text-slate-200 mt-0.5 block">
-                        {data.paymentDate || data.readingDate || 'N/A'}
-                      </span>
-                    </div>
-                    {data.notes && (
-                      <div className="sm:col-span-2">
-                        <span className="text-[11px] font-semibold text-slate-400 block">Audit Notes</span>
-                        <span className="text-[13.5px] text-slate-200 mt-0.5 block leading-relaxed">{data.notes}</span>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {type === 'audit' && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-950/75 border border-slate-800 rounded-xl px-4 py-3 text-xs">
-                    <div>
-                      <span className="text-[11px] font-semibold text-slate-400 block">User Operator</span>
-                      <span className="text-[13.5px] font-bold text-white mt-0.5 block">{data.userName}</span>
-                    </div>
-                    <div>
-                      <span className="text-[11px] font-semibold text-slate-400 block">Action Code</span>
-                      <span className="text-[13.5px] font-mono font-bold text-sky-400 mt-0.5 block">{data.action}</span>
-                    </div>
-                    <div>
-                      <span className="text-[11px] font-semibold text-slate-400 block">Timestamp</span>
-                      <span className="text-[13.5px] font-mono tabular-nums text-slate-200 mt-0.5 block">
-                        {new Date(data.timestamp).toLocaleString()}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-[11px] font-semibold text-slate-400 block">Host IP</span>
-                      <span className="text-[13.5px] font-mono tabular-nums text-slate-200 mt-0.5 block">{data.ipAddress || '127.0.0.1'}</span>
-                    </div>
-                    <div className="sm:col-span-2">
-                      <span className="text-[11px] font-semibold text-slate-400 block">Operation Details</span>
-                      <p className="text-[13.5px] text-slate-200 leading-relaxed mt-1">{data.details}</p>
-                    </div>
-                  </div>
-                )}
-              </ModalBody>
-
-              <ModalFooter>
-                <ModalButton
-                  variant="primary"
-                  disabled={isExportingPdf}
-                  onClick={() => handleDownloadArchivePdf('single', selectedArchiveRecord)}
-                >
-                  <FileDown className="h-3.5 w-3.5" />
-                  <span>{isExportingPdf ? 'Generating PDF...' : 'Download PDF'}</span>
-                </ModalButton>
-                <ModalButton
-                  variant="success"
-                  onClick={() => {
-                    const recordCopy = selectedArchiveRecord;
-                    setSelectedArchiveRecord(null);
-                    setArchivePrintState({ scope: 'single', singleRecord: recordCopy });
-                  }}
-                >
-                  <Printer className="h-3.5 w-3.5" />
-                  <span>Print Record</span>
-                </ModalButton>
-                <ModalButton
-                  variant="secondary"
-                  onClick={() => setSelectedArchiveRecord(null)}
-                >
-                  Close
-                </ModalButton>
-              </ModalFooter>
+            <ModalFooter>
+              <ModalButton
+                variant="primary"
+                disabled={isExportingPdf}
+                onClick={() => handleDownloadArchivePdf('single', selectedArchiveRecord)}
+              >
+                <FileDown className="h-3.5 w-3.5" />
+                <span>{isExportingPdf ? 'Generating PDF...' : 'Download PDF'}</span>
+              </ModalButton>
+              <ModalButton
+                variant="success"
+                onClick={() => {
+                  const recordCopy = selectedArchiveRecord;
+                  setSelectedArchiveRecord(null);
+                  setArchivePrintState({ scope: 'single', singleRecord: recordCopy });
+                }}
+              >
+                <Printer className="h-3.5 w-3.5" />
+                <span>Print</span>
+              </ModalButton>
+              <ModalButton
+                variant="secondary"
+                onClick={() => setSelectedArchiveRecord(null)}
+              >
+                Close
+              </ModalButton>
+            </ModalFooter>
           </Modal>
         );
       })()}
@@ -2269,7 +2112,7 @@ export const RecordsArchiveView: React.FC<RecordsArchiveViewProps> = ({
                 )}
 
                 {/* Certification Footer */}
-                <div className={`print-avoid-break grid grid-cols-3 gap-8 pt-6 border-t-2 text-xs ${
+                <div className={`print-avoid-break grid grid-cols-1 sm:grid-cols-3 print:grid-cols-3 gap-6 sm:gap-8 pt-6 border-t-2 text-xs ${
                   archivePrintTheme === 'dark' ? 'border-slate-700' : 'border-slate-900'
                 }`}>
                   <div className="space-y-4">

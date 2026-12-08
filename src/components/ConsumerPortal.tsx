@@ -78,6 +78,10 @@ import { DynamicDueAlert } from './consumer/DynamicDueAlert';
 import { UploadReceiptModal } from './consumer/UploadReceiptModal';
 import { MonthlyUsageReportModal, downloadConsumerUsageReportPdf } from './consumer/MonthlyUsageReportModal';
 import { BillDetails } from './consumer/BillDetails';
+import {
+  OverallBillComputationModal,
+  ComputationModalTab,
+} from './consumer/OverallBillComputationModal';
 import { ConsumerReportsSection } from './consumer/ConsumerReportsSection';
 import { ConsumerInstallationSection } from './consumer/ConsumerInstallationSection';
 import {
@@ -115,14 +119,15 @@ import {
   isOfficialBaselineSchemaConfig,
   isOfficialBillIssued,
   normalizeConsumerStatus,
+  normalizeReadingToOfficialBaseline,
   sanitizeWaterTariffConfig,
   saveActiveTariffConfig,
   WaterTariffConfig
 } from '../utils/tariffCalculator';
 import {
-  computeOdometerConsumption,
   formatOdometerReading,
   normalizeOdometerReading,
+  resolveReadingOdometer,
 } from '../utils/odometer';
 import { inferNotificationType, isTransactionalPaymentOrReceiptItem, normalizeAdvisoryComparisonTitle, sanitizeAnnouncements } from '../utils/announcementSanitizer';
 import { apiClient, safeBackendFetch } from '../services/apiClient';
@@ -489,6 +494,14 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
   // Dynamic Tariff Schedule State & Modal
   const [activeTariff, setActiveTariff] = useState<WaterTariffConfig>(() => getActiveTariffConfig());
   const [showTariffScheduleModal, setShowTariffScheduleModal] = useState(false);
+
+  // Overall Bill Computation & Disconnection Notice Breakdown Modal
+  const [isOverallComputationOpen, setIsOverallComputationOpen] = useState(false);
+  const [overallComputationTab, setOverallComputationTab] = useState<ComputationModalTab>('computation');
+  const openOverallComputationModal = (tab: ComputationModalTab = 'computation') => {
+    setOverallComputationTab(tab);
+    setIsOverallComputationOpen(true);
+  };
 
   // Disconnection Notice Days Extension Request State
   const [isExtensionModalOpen, setIsExtensionModalOpen] = useState(false);
@@ -922,10 +935,11 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
           .filter(r => {
             const rAccUpper = (r.accountNumber || '').replace(/^#/, '').trim().toUpperCase();
             const rMeterUpper = (r.meterNumber || '').trim().toUpperCase();
+            const stLower = String(r.status || '').trim().toLowerCase();
             return (
               ((validAccUpper && rAccUpper === validAccUpper) ||
                 (recMeterUpper && !recMeterUpper.startsWith('PENDING') && rMeterUpper === recMeterUpper)) &&
-              r.status === 'verified'
+              (stLower === 'verified' || stLower === 'approved')
             );
           })
           .sort(compareReadingsCanonical);
@@ -1817,19 +1831,35 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
         const hasValidMeterId = Boolean(recMeterClean && !recMeterClean.startsWith('PENDING'));
 
         const allCustomerReads = hasValidAccId || hasValidMeterId
-          ? allReadings.filter(r => {
-              if (r.status === 'cancelled') return false;
-              const rAcc = (r.accountNumber || '').replace(/^#/, '').trim().toUpperCase();
-              const rMeter = (r.meterNumber || '').trim().toUpperCase();
-              return (hasValidAccId && rAcc === recAccClean) || (hasValidMeterId && rMeter === recMeterClean);
-            })
+          ? allReadings
+              .filter(r => {
+                if (r.status === 'cancelled') return false;
+                const rAcc = (r.accountNumber || '').replace(/^#/, '').trim().toUpperCase();
+                const rMeter = (r.meterNumber || '').trim().toUpperCase();
+                return (hasValidAccId && rAcc === recAccClean) || (hasValidMeterId && rMeter === recMeterClean);
+              })
+              .map(r => {
+                const odo = resolveReadingOdometer(r);
+                const aligned: MeterReading = {
+                  ...r,
+                  classification: r.classification || record.consumerType,
+                  previousReading: odo.previousReading,
+                  presentReading: odo.presentReading,
+                  currentReading: odo.currentReading,
+                  consumption: odo.consumption,
+                };
+                return normalizeReadingToOfficialBaseline(aligned);
+              })
           : [];
-        // Sort newest first deterministically: readingDate desc -> cumulative meter dial (currentReading/presentReading) desc -> timestamp desc -> accountNumber -> id
+        // Sort newest first deterministically by Billing Month (YYYY-MM) desc -> readingDate desc -> dueDate desc -> dial desc
         allCustomerReads.sort(compareReadingsCanonical);
         
         // CRITICAL GHOST-PROCESS PREVENTION:
         // Only APPROVED / VERIFIED readings trigger billing operations, payable ledgers, and overdue calculations!
-        const verifiedReads = allCustomerReads.filter(r => r.status === 'verified');
+        const verifiedReads = allCustomerReads.filter(r => {
+          const stLower = String(r.status || '').trim().toLowerCase();
+          return stLower === 'verified' || stLower === 'approved';
+        });
         
         // Detect newly issued bills AND newly recorded Admin/Cashier full or partial payments in real time
         const viewerKey = getViewerBannerStorageKey();
@@ -1975,16 +2005,22 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
           issuedBills.length === 0 || (expectedCyclesPre >= 2 && issuedBills.length < expectedCyclesPre);
 
         // Keep consumerRecord.outstandingBalance strictly synchronized with canonical remaining balances across issued bills
-        if (issuedBills.length > 0 && hasValidAccId) {
-          const canonicalAccountBal = canonicalDelinquency.outstandingBalance;
-          const allIssuedClearedNow = unpaidList.length === 0 && canonicalAccountBal <= 0.01;
-          const allowOverwriteBal =
-            allIssuedClearedNow ||
-            hasCompletedAllBillSyncsPre ||
-            !missingExpectedPre ||
-            canonicalAccountBal >= (record.outstandingBalance || 0);
-          if (allowOverwriteBal && Math.abs((record.outstandingBalance || 0) - canonicalAccountBal) > 0.009) {
-            record = { ...record, outstandingBalance: canonicalAccountBal };
+        if (hasValidAccId) {
+          if (issuedBills.length > 0) {
+            const canonicalAccountBal = canonicalDelinquency.outstandingBalance;
+            const allIssuedClearedNow = unpaidList.length === 0 && canonicalAccountBal <= 0.01;
+            const allowOverwriteBal =
+              allIssuedClearedNow ||
+              hasCompletedAllBillSyncsPre ||
+              !missingExpectedPre ||
+              canonicalAccountBal >= (record.outstandingBalance || 0);
+            if (allowOverwriteBal && Math.abs((record.outstandingBalance || 0) - canonicalAccountBal) > 0.009) {
+              record = { ...record, outstandingBalance: canonicalAccountBal };
+              shouldCommitRecordAtEnd = true;
+            }
+          } else if (hasCompletedAllBillSyncsPre && Number(record.outstandingBalance || 0) > 0.009) {
+            // Confirmed zero readings / zero issued bills after remote sync: eliminate any stale phantom balance
+            record = { ...record, outstandingBalance: 0 };
             shouldCommitRecordAtEnd = true;
           }
         }
@@ -2238,9 +2274,11 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
           })
           .catch(() => {});
 
+        let consumerApiTariffApplied = false;
         apiClient.getTariffConfig({ skipLogging: true })
           .then(res => {
             if (res?.config && isOfficialBaselineSchemaConfig(res.config)) {
+              consumerApiTariffApplied = true;
               const sanitized = sanitizeWaterTariffConfig(res.config);
               const cur = getActiveTariffConfig();
               const rVer = Number(sanitized.version || 0);
@@ -2253,27 +2291,32 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
               }
             }
           })
-          .catch(() => {});
-
-        if (!isFirestoreReadQuotaExceeded() && (!silent || nowMs - lastFirestoreTariffSyncRef.current >= 300000)) {
-          lastFirestoreTariffSyncRef.current = nowMs;
-          fetchTariffConfigFromFirestore()
-            .then(fsTariff => {
-              if (fsTariff && isOfficialBaselineSchemaConfig(fsTariff as any)) {
-                const sanitized = sanitizeWaterTariffConfig(fsTariff as WaterTariffConfig);
-                const cur = getActiveTariffConfig();
-                const fsVer = Number(sanitized.version || 0);
-                const curVer = Number(cur?.version || 0);
-                const fsTs = new Date(sanitized.updatedAt || 0).getTime();
-                const curTs = new Date(cur?.updatedAt || 0).getTime();
-                if (fsVer > curVer || (fsVer === curVer && fsTs > curTs)) {
-                  saveActiveTariffConfig(sanitized);
-                  setActiveTariff(sanitized);
-                }
-              }
-            })
-            .catch(() => {});
-        }
+          .catch(() => {})
+          .finally(() => {
+            if (
+              !consumerApiTariffApplied &&
+              !isFirestoreReadQuotaExceeded() &&
+              (!silent || nowMs - lastFirestoreTariffSyncRef.current >= 300000)
+            ) {
+              lastFirestoreTariffSyncRef.current = nowMs;
+              fetchTariffConfigFromFirestore()
+                .then(fsTariff => {
+                  if (fsTariff && isOfficialBaselineSchemaConfig(fsTariff as any)) {
+                    const sanitized = sanitizeWaterTariffConfig(fsTariff as WaterTariffConfig);
+                    const cur = getActiveTariffConfig();
+                    const fsVer = Number(sanitized.version || 0);
+                    const curVer = Number(cur?.version || 0);
+                    const fsTs = new Date(sanitized.updatedAt || 0).getTime();
+                    const curTs = new Date(cur?.updatedAt || 0).getTime();
+                    if (fsVer > curVer || (fsVer === curVer && fsTs > curTs)) {
+                      saveActiveTariffConfig(sanitized);
+                      setActiveTariff(sanitized);
+                    }
+                  }
+                })
+                .catch(() => {});
+            }
+          });
       }
 
       setLastSyncTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
@@ -3089,33 +3132,28 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
   // - Present Reading: dial index recorded by the meter reader at inspection
   // - Current Reading: latest tracked dial index & net consumption (Present - Previous)
   const latestRead = (readings && readings.length > 0) ? readings[0] : null;
+  const hasApprovedReading = Boolean(latestRead);
   const pendingInspectionRead = (allHistoryReadings || []).find(
     r => r.status === 'pending' || r.status === 'flagged_abnormal'
   ) || null;
 
-  const odoSummary = latestRead
-    ? computeOdometerConsumption(
-        latestRead.previousReading ?? 0,
-        latestRead.presentReading ?? latestRead.currentReading ?? latestRead.previousReading ?? 0,
-        latestRead.consumption
-      )
-    : computeOdometerConsumption(
-        consumerRecord?.previousReading ?? 0,
-        consumerRecord?.presentReading ?? consumerRecord?.currentReading ?? consumerRecord?.previousReading ?? 0,
-        consumerRecord?.lastConsumption
-      );
-  const prevReadingVal = odoSummary.previousReading;
-  const presReadingVal = odoSummary.currentReading;
-  const currReadingVal = latestRead
-    ? normalizeOdometerReading(latestRead.currentReading ?? presReadingVal)
-    : normalizeOdometerReading(consumerRecord?.currentReading ?? presReadingVal);
-  const currentConsumptionVal = odoSummary.consumption;
-  const isOdometerRollover = odoSummary.rolledOver;
+  const latestOdo = latestRead ? resolveReadingOdometer(latestRead) : null;
+  const prevReadingVal = latestOdo
+    ? latestOdo.previousReading
+    : normalizeOdometerReading(consumerRecord?.previousReading ?? 0);
+  const presReadingVal = latestOdo ? latestOdo.presentReading : 0;
+  const currReadingVal = latestOdo ? latestOdo.currentReading : prevReadingVal;
+  const currentConsumptionVal = latestOdo ? latestOdo.consumption : 0;
+  const isOdometerRollover = latestOdo ? latestOdo.rolledOver : false;
 
   // Official Billings & canonical delinquency summary (auto-clears ₱0.00 bills; requires genuine arrears for overdue/disconnection)
   const delinquencySummary = evaluateCanonicalAccountDelinquency<MeterReading>(
     readings,
-    consumerRecord || { accountNumber: currentUser.linkedAccountNumber || '', name: currentUser.name },
+    consumerRecord || {
+      accountNumber: currentUser.linkedAccountNumber || '',
+      meterNumber: '',
+      name: currentUser.name,
+    },
     consumerRecord?.consumerType || 'Residential'
   );
   const billedReadings = delinquencySummary.issuedBills;
@@ -3123,7 +3161,8 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
   const accountBillIncMap = computeAccountBillIncrementalMap(
     billedReadings,
     consumerRecord?.accountNumber || currentUser.linkedAccountNumber || '',
-    consumerRecord?.consumerType || 'Residential'
+    consumerRecord?.consumerType || 'Residential',
+    consumerRecord?.meterNumber
   );
 
   // If no billing has been issued by Administration yet (or account is pending), current bill is 0.00
@@ -3171,8 +3210,7 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
   const normalizedConsumerStatus = consumerRecord
     ? normalizeConsumerStatus(consumerRecord.status, consumerRecord.isDisconnected)
     : 'pending_approval';
-  const liveDisplayBalance =
-    billedReadings.length > 0 ? outstandingSum : Number(consumerRecord?.outstandingBalance || 0);
+  const liveDisplayBalance = billedReadings.length > 0 ? outstandingSum : 0;
   const isNoticeDerivedFromBills = Boolean(
     consumerRecord &&
       normalizedConsumerStatus !== 'disconnected' &&
@@ -3184,8 +3222,7 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
       normalizedConsumerStatus !== 'disconnected' &&
       (isNoticeDerivedFromBills ||
         (normalizedConsumerStatus === 'Disconnection Notice' &&
-          (Boolean(consumerRecord.manualDisconnectionNotice) ||
-            (!hasCompletedFirstRemoteBillSyncRef.current && Number(consumerRecord.outstandingBalance || 0) > 0.5))))
+          Boolean(consumerRecord.manualDisconnectionNotice)))
   );
   const hasApprovedExtensionUnderNotice = Boolean(
     consumerRecord &&
@@ -3209,16 +3246,17 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
     if (latestReadDateMs > 0 && rDateMs > 0 && rDateMs >= latestReadDateMs) return false;
     return true;
   }) || null;
-  const consumptionDiff = previousMonthRead ? currentConsumptionVal - previousMonthRead.consumption : 0;
-  const consumptionPercentChange = previousMonthRead && previousMonthRead.consumption > 0
-    ? ((consumptionDiff / previousMonthRead.consumption) * 100).toFixed(1)
+  const prevMonthConsumptionVal = previousMonthRead ? resolveReadingOdometer(previousMonthRead).consumption : 0;
+  const consumptionDiff = previousMonthRead ? currentConsumptionVal - prevMonthConsumptionVal : 0;
+  const consumptionPercentChange = previousMonthRead && prevMonthConsumptionVal > 0
+    ? ((consumptionDiff / prevMonthConsumptionVal) * 100).toFixed(1)
     : null;
 
   const isAbnormalSpike = Boolean(
     latestRead && (
       latestRead.status === 'flagged_abnormal' ||
       currentConsumptionVal >= 20 ||
-      (previousMonthRead && previousMonthRead.consumption >= 5 && consumptionDiff >= 12 && (consumptionDiff / previousMonthRead.consumption) >= 0.4)
+      (previousMonthRead && prevMonthConsumptionVal >= 5 && consumptionDiff >= 12 && (consumptionDiff / prevMonthConsumptionVal) >= 0.4)
     )
   );
 
@@ -4041,17 +4079,19 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
     }
   };
 
-  // Initial skeleton view while loading data
+  // Initial loading screen with steady Tagoloan Water District crest icon
   if (isInitialLoading) {
     return (
-      <div className="min-h-screen bg-slate-950 text-slate-100">
-        <ConsumerPortalSkeleton />
-      </div>
+      <DataLoadingIndicator
+        variant="fullscreen"
+        title="Loading Your Consumer Portal..."
+        subtitle="Fetching your water bills, meter readings, and district advisories..."
+      />
     );
   }
 
   return (
-    <div className="flex h-screen bg-slate-950 text-slate-100 overflow-hidden font-sans" id="consumer-portal-container">
+    <div className="flex h-dvh w-full max-w-full bg-slate-950 text-slate-100 overflow-hidden font-sans" id="consumer-portal-container">
       
       {/* Mobile Backdrop */}
       {mobileSidebarOpen && (
@@ -4063,7 +4103,7 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
 
       {/* SIDEBAR NAVIGATION - ALWAYS VISIBLE ON DESKTOP & SLIDE-OUT ON MOBILE */}
       <aside 
-        className={`fixed lg:static inset-y-0 left-0 z-50 w-72 bg-slate-900 text-white flex flex-col border-r border-slate-800 transition-transform duration-300 ease-in-out shrink-0 ${
+        className={`fixed lg:static inset-y-0 left-0 z-50 w-72 max-w-[85vw] bg-slate-900 text-white flex flex-col border-r border-slate-800 transition-transform duration-300 ease-in-out shrink-0 ${
           mobileSidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
         }`}
         id="consumer-sidebar-nav"
@@ -4386,10 +4426,10 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
       </aside>
 
       {/* MAIN VIEWPORT AREA */}
-      <div ref={mainScrollRef} className="flex-1 flex flex-col min-w-0 h-screen overflow-y-auto bg-slate-950 text-slate-100">
+      <div ref={mainScrollRef} className="flex-1 flex flex-col min-w-0 h-dvh overflow-y-auto overflow-x-hidden bg-slate-950 text-slate-100">
         
         {/* Top Header Bar */}
-        <header className="sticky top-0 bg-slate-900/95 backdrop-blur-md border-b border-slate-800 z-30 shadow-md px-4 sm:px-8 py-3.5 flex items-center justify-between gap-2 shrink-0">
+        <header className="sticky top-0 bg-slate-900/95 backdrop-blur-md border-b border-slate-800 z-30 shadow-md px-3 sm:px-6 lg:px-8 py-3 flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center space-x-3 sm:space-x-3.5 min-w-0">
             <button
               onClick={() => setMobileSidebarOpen(true)}
@@ -4633,7 +4673,7 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
         </header>
 
         {/* Scrollable Body Content */}
-        <main className="flex-1 p-4 sm:p-8 space-y-6 max-w-7xl w-full mx-auto">
+        <main className="flex-1 p-3 sm:p-6 lg:p-8 space-y-5 sm:space-y-6 w-full max-w-[1600px] mx-auto min-w-0">
 
         {/* IMMEDIATE REAL-TIME ACCOUNT & METER ID CONFIRMATION BANNER */}
         {idConfirmedBanner && (
@@ -5020,6 +5060,15 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
                     </button>
                     <button
                       type="button"
+                      onClick={() => openOverallComputationModal('computation')}
+                      className="px-4 py-2.5 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl text-xs transition cursor-pointer flex items-center gap-1.5 shadow whitespace-nowrap shrink-0"
+                      id="consumer-disconnected-view-computation-btn"
+                    >
+                      <Calculator className="h-3.5 w-3.5" />
+                      <span>View Total Computation</span>
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => {
                         setIsUploadReceiptOpen(true);
                       }}
@@ -5184,6 +5233,15 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
                     </button>
                     <button
                       type="button"
+                      onClick={() => openOverallComputationModal('computation')}
+                      className="px-4 py-2.5 bg-slate-800 hover:bg-slate-700 text-sky-300 font-bold rounded-xl text-xs transition cursor-pointer border border-sky-500/35 flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                      id="consumer-disconnection-view-computation-btn"
+                    >
+                      <Calculator className="h-3.5 w-3.5" />
+                      <span>View Total Computation</span>
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => setIsUploadReceiptOpen(true)}
                       className="px-4 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold rounded-xl text-xs transition cursor-pointer border border-slate-700 flex items-center gap-1.5 whitespace-nowrap shrink-0"
                     >
@@ -5272,24 +5330,37 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
                 </div>
               </div>
 
-              <button
-                onClick={() => setShowTariffScheduleModal(true)}
-                className="px-4 py-2.5 bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs rounded-xl transition flex items-center gap-2 shadow-md cursor-pointer shrink-0 self-end md:self-center whitespace-nowrap"
-              >
-                <FileText className="h-4 w-4" />
-                <span>View Rate Schedule</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2 shrink-0 self-end md:self-center">
+                <button
+                  type="button"
+                  onClick={() => openOverallComputationModal('computation')}
+                  className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl transition flex items-center gap-2 shadow-md cursor-pointer whitespace-nowrap shrink-0"
+                  id="consumer-dashboard-view-computation-btn"
+                >
+                  <Calculator className="h-4 w-4" />
+                  <span>View Total Computation</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowTariffScheduleModal(true)}
+                  className="px-4 py-2.5 bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs rounded-xl transition flex items-center gap-2 shadow-md cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <FileText className="h-4 w-4" />
+                  <span>View Rate Schedule</span>
+                </button>
+              </div>
             </div>
             
             {/* SPOTLIGHT: METER READING & BILL ISSUED NOTIFICATION FOCUS CARD */}
             {spotlightReading && isOfficialBillIssued(spotlightReading) && (() => {
+              const spotOdo = resolveReadingOdometer(spotlightReading);
               const spotSt = getCanonicalBillSettlement(spotlightReading, consumerRecord?.consumerType);
               const spotInc = accountBillIncMap.get(String(spotlightReading.id));
               const spotCycleGross = spotInc
                 ? spotInc.ownCycleGross
                 : Math.round((spotSt.basicCharge + spotSt.franchiseTax) * 100) / 100;
               const spotCycleRemaining = spotInc ? spotInc.incrementalRemaining : spotSt.remainingBalance;
-              const isZeroUsageCarryForward = spotlightReading.consumption === 0 && spotSt.basicCharge === 0 && spotSt.arrears > 0;
+              const isZeroUsageCarryForward = spotOdo.consumption === 0 && spotSt.basicCharge === 0 && spotSt.arrears > 0;
               return (
               <div 
                 className="bg-slate-900 border border-sky-500/45 rounded-2xl p-5 shadow-lg relative overflow-hidden animate-fade-in text-slate-100"
@@ -5319,11 +5390,11 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
                     <p className="text-xs text-slate-300 max-w-2xl leading-relaxed">
                       {isZeroUsageCarryForward ? (
                         <>
-                          Your meter reading was approved by Administration. Baseline Dial <strong className="text-slate-100 font-mono tabular-nums">{formatOdometerReading(spotlightReading.previousReading)}</strong> to Present Dial <strong className="text-white font-mono tabular-nums">{formatOdometerReading(spotlightReading.presentReading ?? spotlightReading.currentReading)}</strong> logged <strong className="text-sky-300 font-mono tabular-nums">0 m³</strong> current usage (<strong className="text-slate-200 font-mono tabular-nums">₱0.00</strong> current water charge) and carries forward <strong className="text-amber-300 font-mono tabular-nums">₱{spotSt.arrears.toFixed(2)}</strong> in prior unpaid arrears (total due <strong className="text-emerald-400 font-mono tabular-nums">₱{spotSt.grossTotal.toFixed(2)}</strong>).
+                          Your meter reading was approved by Administration. Baseline Dial <strong className="text-slate-100 font-mono tabular-nums">{formatOdometerReading(spotOdo.previousReading)}</strong> to Present Dial <strong className="text-white font-mono tabular-nums">{formatOdometerReading(spotOdo.presentReading)}</strong> logged <strong className="text-sky-300 font-mono tabular-nums">0 m³</strong> current usage (<strong className="text-slate-200 font-mono tabular-nums">₱0.00</strong> current water charge) and carries forward <strong className="text-amber-300 font-mono tabular-nums">₱{spotSt.arrears.toFixed(2)}</strong> in prior unpaid arrears (total due <strong className="text-emerald-400 font-mono tabular-nums">₱{spotSt.grossTotal.toFixed(2)}</strong>).
                         </>
                       ) : (
                         <>
-                          Your meter reading was approved by Administration. Baseline Dial <strong className="text-slate-100 font-mono tabular-nums">{formatOdometerReading(spotlightReading.previousReading)}</strong> to Present Dial <strong className="text-white font-mono tabular-nums">{formatOdometerReading(spotlightReading.presentReading ?? spotlightReading.currentReading)}</strong> yielded <strong className="text-sky-300 font-mono tabular-nums">{spotlightReading.consumption} m³</strong> net usage with a current cycle bill of <strong className="text-emerald-400 font-mono tabular-nums">₱{spotCycleGross.toFixed(2)}</strong>
+                          Your meter reading was approved by Administration. Baseline Dial <strong className="text-slate-100 font-mono tabular-nums">{formatOdometerReading(spotOdo.previousReading)}</strong> to Present Dial <strong className="text-white font-mono tabular-nums">{formatOdometerReading(spotOdo.presentReading)}</strong> yielded <strong className="text-sky-300 font-mono tabular-nums">{spotOdo.consumption} m³</strong> net usage with a current cycle bill of <strong className="text-emerald-400 font-mono tabular-nums">₱{spotCycleGross.toFixed(2)}</strong>
                           {spotSt.arrears > 0.01 ? (
                             <> (+ <strong className="text-amber-300 font-mono tabular-nums">₱{spotSt.arrears.toFixed(2)}</strong> prior arrears · Total Statement: <strong className="text-white font-mono tabular-nums">₱{spotSt.grossTotal.toFixed(2)}</strong>)</>
                           ) : null}
@@ -5363,7 +5434,7 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
                       Previous Reading
                     </span>
                     <span className="text-lg font-black font-mono tabular-nums text-slate-200 block">
-                      {formatOdometerReading(spotlightReading.previousReading)}
+                      {formatOdometerReading(spotOdo.previousReading)}
                     </span>
                     <span className="text-[10px] text-slate-500">5-digit dial baseline</span>
                   </div>
@@ -5373,7 +5444,7 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
                       Present Reading
                     </span>
                     <span className="text-lg font-black font-mono tabular-nums text-white block">
-                      {formatOdometerReading(spotlightReading.presentReading ?? spotlightReading.currentReading)}
+                      {formatOdometerReading(spotOdo.presentReading)}
                     </span>
                     <span className="text-[10px] text-blue-400 font-medium">5-digit dial at inspection</span>
                   </div>
@@ -5383,10 +5454,10 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
                       Current Reading & Usage
                     </span>
                     <span className="text-lg font-black font-mono tabular-nums text-sky-300 block">
-                      {spotlightReading.consumption} m³
+                      {spotOdo.consumption} m³
                     </span>
                     <span className="text-[10px] text-sky-400/80 font-mono tabular-nums font-medium">
-                      Dial {formatOdometerReading(spotlightReading.currentReading)} · Net used
+                      Dial {formatOdometerReading(spotOdo.currentReading)} · Net used
                     </span>
                   </div>
 
@@ -5530,7 +5601,9 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
                       Current Consumption
                     </span>
                     <span className="text-[11px] font-mono tabular-nums text-slate-500 block mt-0.5">
-                      Dial {formatOdometerReading(prevReadingVal)} → {formatOdometerReading(presReadingVal)}
+                      {hasApprovedReading
+                        ? `Dial ${formatOdometerReading(prevReadingVal)} → ${formatOdometerReading(presReadingVal)}`
+                        : `Baseline ${formatOdometerReading(prevReadingVal)} · No inspection yet`}
                     </span>
                   </div>
                   <div className="p-2 bg-blue-500/15 text-blue-400 border border-blue-500/20 rounded-xl">
@@ -5558,7 +5631,7 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
                     ) : previousMonthRead ? (
                       <span className="text-slate-400 font-medium">Constant vs last month</span>
                     ) : (
-                      <span className="text-slate-400 font-medium">{latestRead ? 'Initial baseline reading' : 'No recorded cycles yet'}</span>
+                      <span className="text-slate-400 font-medium">{hasApprovedReading ? 'Initial baseline reading' : 'No recorded cycles yet'}</span>
                     )}
                     {previousMonthRead && <span className="text-slate-500">vs prev</span>}
                   </div>
@@ -5583,13 +5656,15 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
                 <div>
                   <div className="flex items-baseline space-x-2">
                     <span className="text-3xl font-black text-white font-mono tabular-nums">
-                      {formatOdometerReading(currReadingVal)}
+                      {hasApprovedReading ? formatOdometerReading(currReadingVal) : '—'}
                     </span>
-                    <span className="text-xs font-semibold text-slate-400">5-Digit Dial</span>
+                    <span className="text-xs font-semibold text-slate-400">
+                      {hasApprovedReading ? '5-Digit Dial' : 'No readings yet'}
+                    </span>
                   </div>
                   <div className="flex items-center justify-between text-[11px] text-slate-400 mt-1 font-medium">
                     <span>
-                      {latestRead ? `Recorded: ${latestRead.readingDate}` : consumerRecord?.lastReadingDate ? `Recorded: ${consumerRecord.lastReadingDate}` : 'Baseline index active'}
+                      {latestRead ? `Recorded: ${latestRead.readingDate}` : 'Awaiting first approved meter inspection'}
                     </span>
                     {latestRead && isOfficialBillIssued(latestRead) ? (
                       <span className="text-[10px] font-bold text-sky-400">
@@ -5850,9 +5925,11 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
                     </div>
                     <div className="flex items-baseline space-x-2">
                       <span className="text-2xl font-black font-mono tabular-nums text-white">
-                        {formatOdometerReading(presReadingVal)}
+                        {hasApprovedReading ? formatOdometerReading(presReadingVal) : '—'}
                       </span>
-                      <span className="text-xs font-semibold text-slate-400">Dial (00000–99999)</span>
+                      <span className="text-xs font-semibold text-slate-400">
+                        {hasApprovedReading ? 'Dial (00000–99999)' : 'Not yet inspected'}
+                      </span>
                     </div>
                     <p className="text-[11px] text-slate-400 leading-snug">
                       {latestRead
@@ -5868,7 +5945,7 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
                         Current Reading & Usage
                       </span>
                       <span className="text-[11px] font-mono tabular-nums font-semibold text-sky-300">
-                        Dial: {formatOdometerReading(currReadingVal)}
+                        {hasApprovedReading ? `Dial: ${formatOdometerReading(currReadingVal)}` : 'No Dial Read'}
                       </span>
                     </div>
                     <div className="flex items-baseline justify-between gap-2">
@@ -5879,7 +5956,9 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
                         <span className="text-xs font-semibold text-slate-300">m³ used</span>
                       </div>
                       <span className="text-[11px] font-mono tabular-nums text-slate-400">
-                        {isOdometerRollover
+                        {!hasApprovedReading
+                          ? 'No readings recorded yet'
+                          : isOdometerRollover
                           ? `Rollover ${formatOdometerReading(prevReadingVal)} → ${formatOdometerReading(presReadingVal)} = ${currentConsumptionVal} m³`
                           : `${formatOdometerReading(presReadingVal)} − ${formatOdometerReading(prevReadingVal)} = ${currentConsumptionVal} m³`}
                       </span>
@@ -5889,7 +5968,7 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
                         ? `Cycle Bill: ₱${currentBillCycleGross.toFixed(2)} (${latestBill.paymentStatus === 'paid' ? 'Paid' : 'Billed'})`
                         : latestRead
                         ? `Estimated Charge: ₱${calculateCostOf(latestRead, consumerRecord?.consumerType).toFixed(2)}`
-                        : 'Tracks latest consumption & billing basis'}
+                        : 'No bill calculated until your first approved reading'}
                     </p>
                   </div>
                 </div>
@@ -5915,20 +5994,23 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
                     )}
                     <span className="text-slate-400">
                       {isAbnormalSpike
-                        ? `Latest usage (${currentConsumptionVal} m³) rose sharply${previousMonthRead ? ` from ${previousMonthRead.consumption} m³` : ''}. Inspect indoor fixtures, float valves, and service lines.`
+                        ? `Latest usage (${currentConsumptionVal} m³) rose sharply${previousMonthRead ? ` from ${prevMonthConsumptionVal} m³` : ''}. Inspect indoor fixtures, float valves, and service lines.`
                         : previousMonthRead
-                        ? `Compared to ${previousMonthRead.billingPeriod} (${previousMonthRead.consumption} m³), usage changed by ${consumptionDiff > 0 ? `+${consumptionDiff}` : consumptionDiff} m³.`
+                        ? `Compared to ${previousMonthRead.billingPeriod} (${prevMonthConsumptionVal} m³), usage changed by ${consumptionDiff > 0 ? `+${consumptionDiff}` : consumptionDiff} m³.`
                         : latestRead
                         ? `Baseline Dial ${formatOdometerReading(prevReadingVal)} → Present Dial ${formatOdometerReading(presReadingVal)} established for account initial billing cycle with normal consumption.`
                         : 'Previous baseline will automatically chain forward when your meter is read.'}
                     </span>
                   </div>
 
-                  {pendingInspectionRead && (
-                    <div className="text-[11px] font-mono tabular-nums text-amber-300 bg-amber-950/40 border border-amber-700/40 rounded-xl px-3 py-1.5 shrink-0">
-                      New Field Inspection Logged (Dial {formatOdometerReading(pendingInspectionRead.previousReading)} → {formatOdometerReading(pendingInspectionRead.presentReading ?? pendingInspectionRead.currentReading)} · {pendingInspectionRead.consumption} m³) — Awaiting Admin Approval
-                    </div>
-                  )}
+                  {pendingInspectionRead && (() => {
+                    const pendOdo = resolveReadingOdometer(pendingInspectionRead);
+                    return (
+                      <div className="text-[11px] font-mono tabular-nums text-amber-300 bg-amber-950/40 border border-amber-700/40 rounded-xl px-3 py-1.5 shrink-0">
+                        New Field Inspection Logged (Dial {formatOdometerReading(pendOdo.previousReading)} → {formatOdometerReading(pendOdo.presentReading)} · {pendOdo.consumption} m³) — Awaiting Admin Approval
+                      </div>
+                    );
+                  })()}
                 </div>
               </div>
             )}
@@ -5972,8 +6054,16 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                   {announcements.slice(0, 3).map((ann, idx) => {
                     const cat = (ann.category || (ann as any).type || 'info').toLowerCase();
-                    const isAlert = cat === 'alert' || cat === 'emergency' || cat === 'urgent';
+                    const isAlert = cat === 'disruption' || cat === 'alert' || cat === 'emergency' || cat === 'urgent';
                     const isMaint = cat === 'maintenance' || cat === 'warning';
+                    const isEvent = cat === 'event';
+                    const catLabel = isAlert
+                      ? 'Service Interruption'
+                      : isMaint
+                      ? 'Preventive Maintenance'
+                      : isEvent
+                      ? 'Community Event'
+                      : 'General Notice';
                     return (
                       <div
                         key={`dash-ann-${ann.id || idx}`}
@@ -5994,19 +6084,23 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
                             ? 'border-rose-500/40 hover:border-rose-400'
                             : isMaint
                             ? 'border-amber-500/40 hover:border-amber-400'
+                            : isEvent
+                            ? 'border-emerald-500/35 hover:border-emerald-400'
                             : 'border-slate-800 hover:border-blue-500/60'
                         }`}
                       >
                         <div className="space-y-2">
                           <div className="flex items-center justify-between gap-2 text-xs">
-                            <span className={`font-semibold capitalize ${
+                            <span className={`font-semibold ${
                               isAlert
                                 ? 'text-rose-400'
                                 : isMaint
                                 ? 'text-amber-400'
-                                : 'text-blue-400'
+                                : isEvent
+                                ? 'text-emerald-400'
+                                : 'text-sky-400'
                             }`}>
-                              {cat}
+                              {catLabel}
                             </span>
                             <span className="font-mono tabular-nums text-slate-400">{ann.date}</span>
                           </div>
@@ -6463,7 +6557,7 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
                     </div>
                   ) : (
                     readings.slice(0, 4).map((r, idx) => {
-                      const presVal = r.presentReading ?? r.currentReading;
+                      const odo = resolveReadingOdometer(r);
                       return (
                         <div
                           key={`dash-read-${r.id || idx}`}
@@ -6486,10 +6580,10 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
                           </div>
                           <div className="flex justify-between items-baseline text-xs">
                             <span className="text-slate-400 font-mono tabular-nums text-[11px]">
-                              Dial {formatOdometerReading(r.previousReading)} → {formatOdometerReading(presVal)}
+                              Dial {formatOdometerReading(odo.previousReading)} → {formatOdometerReading(odo.presentReading)}
                             </span>
                             <span className="font-mono tabular-nums font-black text-sky-400 text-sm">
-                              {r.consumption} m³
+                              {odo.consumption} m³
                             </span>
                           </div>
                         </div>
@@ -6515,7 +6609,8 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
               const billsIncMap = computeAccountBillIncrementalMap(
                 readings,
                 consumerRecord?.accountNumber || currentUser.linkedAccountNumber || '',
-                consumerRecord?.consumerType || 'Residential'
+                consumerRecord?.consumerType || 'Residential',
+                consumerRecord?.meterNumber
               );
               const sourceBills = consumerBillingSection === 'billed' ? unpaidBills : paidBills;
               const filteredBills = sourceBills
@@ -6531,6 +6626,7 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
                 .filter(r => {
                   const inc = billsIncMap.get(String(r.id));
                   const rowAmt = inc ? inc.ownCycleGross : calculateCostOf(r, consumerRecord?.consumerType);
+                  const rowOdo = resolveReadingOdometer(r);
                   return smartMatch(consumerBillSearch, [
                     r.billingPeriod,
                     r.id,
@@ -6542,9 +6638,9 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
                     r.readingDate,
                     r.meterNumber,
                     r.paymentStatus || 'unpaid',
-                    formatOdometerReading(r.previousReading),
-                    formatOdometerReading(r.presentReading ?? r.currentReading),
-                    `${r.consumption} m3`,
+                    formatOdometerReading(rowOdo.previousReading),
+                    formatOdometerReading(rowOdo.presentReading),
+                    `${rowOdo.consumption} m3`,
                     rowAmt.toFixed(2)
                   ]);
                 })
@@ -6576,8 +6672,19 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
                         </p>
                       </div>
 
-                      {/* Primary Section Switcher: Billed (To Settle) vs Billing History (Cleared) */}
-                      <div className="inline-flex items-center p-1 bg-slate-950 rounded-2xl border border-slate-800 gap-1 w-full sm:w-auto">
+                      <div className="flex flex-wrap items-center gap-2.5 w-full lg:w-auto justify-between sm:justify-end">
+                        <button
+                          type="button"
+                          onClick={() => openOverallComputationModal('computation')}
+                          className="px-3.5 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl text-xs transition flex items-center gap-1.5 shadow cursor-pointer whitespace-nowrap shrink-0"
+                          id="consumer-bills-view-computation-btn"
+                        >
+                          <Calculator className="h-3.5 w-3.5 shrink-0" />
+                          <span>View Total Computation</span>
+                        </button>
+
+                        {/* Primary Section Switcher: Billed (To Settle) vs Billing History (Cleared) */}
+                        <div className="inline-flex items-center p-1 bg-slate-950 rounded-2xl border border-slate-800 gap-1 flex-1 sm:flex-initial">
                         <button
                           type="button"
                           onClick={() => {
@@ -6621,6 +6728,7 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
                             {paidBills.length}
                           </span>
                         </button>
+                      </div>
                       </div>
                     </div>
 
@@ -6751,6 +6859,7 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
                             </td>
                           </tr>
                         ) : paginatedBills.map((r, idx) => {
+                        const rowOdo = resolveReadingOdometer(r);
                         const st = getCanonicalBillSettlement(r, consumerRecord.consumerType);
                         const inc = billsIncMap.get(String(r.id));
                         const totalAmount = inc ? inc.ownCycleGross : st.grossTotal;
@@ -6794,16 +6903,16 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
                             {/* Meter Readings Index (Previous -> Present) */}
                             <td className="px-3.5 py-3.5 whitespace-nowrap font-mono tabular-nums text-slate-300 font-medium">
                               <div className="truncate">
-                                <span className="text-slate-400">{formatOdometerReading(r.previousReading)}</span> → <strong className="text-white font-bold">{formatOdometerReading(r.presentReading ?? r.currentReading)}</strong>
+                                <span className="text-slate-400">{formatOdometerReading(rowOdo.previousReading)}</span> → <strong className="text-white font-bold">{formatOdometerReading(rowOdo.presentReading)}</strong>
                               </div>
                               <span className="text-[10px] text-slate-500 block truncate">
-                                Dial: {formatOdometerReading(r.currentReading)}
+                                Dial: {formatOdometerReading(rowOdo.currentReading)}
                               </span>
                             </td>
 
                             {/* Consumption Volume */}
                             <td className="px-3.5 py-3.5 whitespace-nowrap text-right font-mono tabular-nums font-bold text-sky-300">
-                              {r.consumption} m³
+                              {rowOdo.consumption} m³
                             </td>
 
                             {/* Gross Bill */}
@@ -6981,6 +7090,7 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
                     </p>
                   </div>
                 ) : paginatedBills.map((r, idx) => {
+                    const rowOdo = resolveReadingOdometer(r);
                     const st = getCanonicalBillSettlement(r, consumerRecord.consumerType);
                     const inc = billsIncMap.get(String(r.id));
                     const totalAmount = inc ? inc.ownCycleGross : st.grossTotal;
@@ -7027,7 +7137,10 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
                         <div className="grid grid-cols-2 gap-2 text-xs bg-slate-950/80 p-2.5 rounded-xl border border-slate-800">
                           <div>
                             <span className="text-[10px] text-slate-400 font-bold uppercase block">Consumption</span>
-                            <span className="font-mono font-black text-blue-300">{r.consumption} m³</span>
+                            <span className="font-mono font-black text-blue-300">{rowOdo.consumption} m³</span>
+                            <span className="text-[10px] text-slate-500 font-mono block">
+                              Dial {formatOdometerReading(rowOdo.previousReading)} → {formatOdometerReading(rowOdo.presentReading)}
+                            </span>
                           </div>
                           <div>
                             <span className="text-[10px] text-slate-400 font-bold uppercase block">Gross Bill</span>
@@ -7168,6 +7281,7 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
                 {showCarryForwardNotices && (
                   <div className="border-t border-slate-800 divide-y divide-slate-800/80">
                     {carryForwardList.map((cf, cfIdx) => {
+                      const cfOdo = resolveReadingOdometer(cf);
                       const cfSt = getCanonicalBillSettlement(cf, consumerRecord?.consumerType);
                       return (
                         <div
@@ -7181,7 +7295,7 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
                           <div className="min-w-0">
                             <span className="font-bold text-slate-200 block">{cf.billingPeriod}</span>
                             <span className="text-[10px] font-mono text-slate-400">
-                              #{cf.id} · Dial {formatOdometerReading(cf.previousReading)} → {formatOdometerReading(cf.presentReading ?? cf.currentReading)} (0 m³)
+                              #{cf.id} · Dial {formatOdometerReading(cfOdo.previousReading)} → {formatOdometerReading(cfOdo.presentReading)} ({cfOdo.consumption} m³)
                             </span>
                           </div>
                           <div className="text-right font-mono tabular-nums">
@@ -7347,9 +7461,9 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
               {/* Summary Stats Grid (calculated from approved cycles when available so pending drafts never double-count) */}
               {(() => {
                 const statsSource = readings.length > 0 ? readings : allHistoryReadings;
-                const totalVol = statsSource.reduce((acc, r) => acc + (r.consumption || 0), 0);
+                const totalVol = statsSource.reduce((acc, r) => acc + resolveReadingOdometer(r).consumption, 0);
                 const avgVol = statsSource.length > 0 ? (totalVol / statsSource.length).toFixed(1) : '0';
-                const peakVol = statsSource.length > 0 ? Math.max(...statsSource.map(r => r.consumption || 0)) : 0;
+                const peakVol = statsSource.length > 0 ? Math.max(...statsSource.map(r => resolveReadingOdometer(r).consumption)) : 0;
                 const maxBarM3 = Math.max(25, peakVol);
                 const monthlySeries = [...statsSource].slice(0, 8).reverse();
 
@@ -7362,7 +7476,7 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
                           {totalVol} m³
                         </span>
                         <span className="text-[11px] text-slate-500 mt-0.5 block font-mono tabular-nums">
-                          Latest Dial: {formatOdometerReading(currReadingVal)}
+                          {hasApprovedReading ? `Latest Dial: ${formatOdometerReading(currReadingVal)}` : `Baseline Dial: ${formatOdometerReading(prevReadingVal)}`}
                         </span>
                       </div>
                       <div className="bg-slate-950 p-4 rounded-2xl border border-slate-800">
@@ -7380,7 +7494,9 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
                           {peakVol} m³
                         </span>
                         <span className="text-[11px] text-slate-500 mt-0.5 block font-mono tabular-nums">
-                          Dial Now: {formatOdometerReading(prevReadingVal)} → {formatOdometerReading(presReadingVal)}
+                          {hasApprovedReading
+                            ? `Dial Now: ${formatOdometerReading(prevReadingVal)} → ${formatOdometerReading(presReadingVal)}`
+                            : 'No meter inspection recorded yet'}
                         </span>
                       </div>
                       <div className="bg-slate-950 p-4 rounded-2xl border border-slate-800">
@@ -7415,15 +7531,16 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
 
                         <div className="space-y-3">
                           {monthlySeries.map((cycleRead, idx) => {
+                            const cycleOdo = resolveReadingOdometer(cycleRead);
                             const priorCycle = idx > 0 ? monthlySeries[idx - 1] : null;
-                            const deltaM3 = priorCycle ? (cycleRead.consumption || 0) - (priorCycle.consumption || 0) : 0;
-                            const presIndex = cycleRead.presentReading ?? cycleRead.currentReading;
-                            const pctWidth = Math.max(6, Math.min(100, Math.round(((cycleRead.consumption || 0) / maxBarM3) * 100)));
+                            const priorConsumption = priorCycle ? resolveReadingOdometer(priorCycle).consumption : 0;
+                            const deltaM3 = priorCycle ? cycleOdo.consumption - priorConsumption : 0;
+                            const pctWidth = Math.max(6, Math.min(100, Math.round((cycleOdo.consumption / maxBarM3) * 100)));
                             const estBill = calculateCostOf(cycleRead, consumerRecord?.consumerType);
                             const spikeFlag =
                               cycleRead.status === 'flagged_abnormal' ||
-                              (cycleRead.consumption || 0) >= 45 ||
-                              (priorCycle && priorCycle.consumption >= 5 && deltaM3 >= 12);
+                              cycleOdo.consumption >= 45 ||
+                              (priorCycle && priorConsumption >= 5 && deltaM3 >= 12);
 
                             return (
                               <div key={`monthly-prog-${cycleRead.id || idx}`} className="space-y-1.5">
@@ -7431,7 +7548,7 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
                                   <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
                                     <span className="font-bold text-white">{cycleRead.billingPeriod || cycleRead.readingDate}</span>
                                     <span className="text-[11px] font-mono tabular-nums text-slate-400">
-                                      Dial {formatOdometerReading(cycleRead.previousReading)} → {formatOdometerReading(presIndex)}
+                                      Dial {formatOdometerReading(cycleOdo.previousReading)} → {formatOdometerReading(cycleOdo.presentReading)}
                                     </span>
                                     {spikeFlag && (
                                       <span className="text-[11px] font-semibold text-rose-400">
@@ -7447,7 +7564,7 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
                                         {deltaM3 > 0 ? `+${deltaM3} m³` : deltaM3 < 0 ? `${deltaM3} m³` : '0 m³'} vs prev
                                       </span>
                                     )}
-                                    <span className="font-black text-sky-400">{cycleRead.consumption} m³</span>
+                                    <span className="font-black text-sky-400">{cycleOdo.consumption} m³</span>
                                     <span className="text-slate-300 font-bold">₱{estBill.toFixed(2)}</span>
                                   </div>
                                 </div>
@@ -7472,23 +7589,24 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
 
             {/* Comprehensive Reading History Table */}
             {(() => {
-              const filteredUsageReadings = allHistoryReadings.filter(r =>
-                smartMatch(consumerUsageSearch, [
+              const filteredUsageReadings = allHistoryReadings.filter(r => {
+                const odo = resolveReadingOdometer(r);
+                return smartMatch(consumerUsageSearch, [
                   r.readingDate,
                   r.billingPeriod,
                   r.meterNumber,
-                  `${r.consumption} m3`,
-                  r.previousReading,
-                  r.presentReading ?? r.currentReading,
-                  r.currentReading,
-                  formatOdometerReading(r.previousReading),
-                  formatOdometerReading(r.presentReading ?? r.currentReading),
-                  formatOdometerReading(r.currentReading),
+                  `${odo.consumption} m3`,
+                  odo.previousReading,
+                  odo.presentReading,
+                  odo.currentReading,
+                  formatOdometerReading(odo.previousReading),
+                  formatOdometerReading(odo.presentReading),
+                  formatOdometerReading(odo.currentReading),
                   r.status,
                   r.meterReaderName,
                   r.notes
-                ])
-              ).sort(compareReadingsCanonical);
+                ]);
+              }).sort(compareReadingsCanonical);
               const safeUsagePage = Math.min(consumerUsagePage, Math.max(1, Math.ceil(filteredUsageReadings.length / 10)));
               const paginatedUsageReadings = filteredUsageReadings.slice((safeUsagePage - 1) * 10, safeUsagePage * 10);
               return (
@@ -7533,16 +7651,17 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
                           </tr>
                         ) : (
                           paginatedUsageReadings.map((r, idx) => {
+                            const rowOdo = resolveReadingOdometer(r);
                             const fullIdx = allHistoryReadings.findIndex(item => item.id === r.id);
                             const olderRead = fullIdx >= 0 ? allHistoryReadings[fullIdx + 1] : null;
-                            const diffVsOlder = olderRead ? (r.consumption || 0) - (olderRead.consumption || 0) : null;
-                            const presIndex = r.presentReading ?? r.currentReading;
+                            const olderConsumption = olderRead ? resolveReadingOdometer(olderRead).consumption : 0;
+                            const diffVsOlder = olderRead ? rowOdo.consumption - olderConsumption : null;
                             const billIssued = isOfficialBillIssued(r);
                             const billTotal = calculateCostOf(r, consumerRecord?.consumerType);
                             const highUsage =
                               r.status === 'flagged_abnormal' ||
-                              (r.consumption || 0) >= 45 ||
-                              (olderRead && olderRead.consumption >= 5 && (diffVsOlder || 0) >= 12);
+                              rowOdo.consumption >= 45 ||
+                              (olderRead && olderConsumption >= 5 && (diffVsOlder || 0) >= 12);
 
                             return (
                               <tr
@@ -7558,17 +7677,17 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
                                   </span>
                                 </td>
                                 <td className="px-5 py-4 font-mono tabular-nums">
-                                  <span className="text-slate-200 font-bold text-sm">{formatOdometerReading(r.previousReading)}</span>
+                                  <span className="text-slate-200 font-bold text-sm">{formatOdometerReading(rowOdo.previousReading)}</span>
                                   <span className="text-[10px] text-slate-500 block">Prior 5-digit dial</span>
                                 </td>
                                 <td className="px-5 py-4 font-mono tabular-nums">
-                                  <span className="text-white font-bold text-sm">{formatOdometerReading(presIndex)}</span>
+                                  <span className="text-white font-bold text-sm">{formatOdometerReading(rowOdo.presentReading)}</span>
                                   <span className="text-[10px] text-blue-400/90 block">Inspection 5-digit dial</span>
                                 </td>
                                 <td className="px-5 py-4 font-mono tabular-nums">
                                   <div className="flex items-baseline gap-2">
-                                    <span className="font-black text-sky-400 text-sm">{r.consumption} m³</span>
-                                    <span className="text-[11px] text-slate-400">(Dial {formatOdometerReading(r.currentReading)})</span>
+                                    <span className="font-black text-sky-400 text-sm">{rowOdo.consumption} m³</span>
+                                    <span className="text-[11px] text-slate-400">(Dial {formatOdometerReading(rowOdo.currentReading)})</span>
                                   </div>
                                   {diffVsOlder !== null ? (
                                     <span className={`text-[10px] font-semibold block mt-0.5 ${
@@ -7926,7 +8045,7 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
                         onClick={() => handleOpenNotificationDetailModal(n)}
                         className={`border rounded-2xl p-4 sm:p-5 shadow-md flex flex-col lg:flex-row items-start justify-between gap-4 transition cursor-pointer ${
                           !n.read
-                            ? 'bg-sky-950/30 border-sky-500/45 border-l-2 border-l-sky-400 text-white hover:border-sky-400/70'
+                            ? 'bg-sky-950/30 border-sky-500/50 text-white hover:border-sky-400/70'
                             : 'bg-slate-900 border-slate-800 text-slate-100 hover:border-slate-700'
                         }`}
                       >
@@ -8336,7 +8455,19 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
                   })}
 
                   {/* District Announcements */}
-                  {filteredAnnouncements.map((ann, idx) => (
+                  {filteredAnnouncements.map((ann, idx) => {
+                    const annCat = (ann.category || (ann as any).type || 'info').toLowerCase();
+                    const isAlert = annCat === 'disruption' || annCat === 'alert' || annCat === 'emergency' || annCat === 'urgent';
+                    const isMaint = annCat === 'maintenance' || annCat === 'warning';
+                    const isEvent = annCat === 'event';
+                    const annCatLabel = isAlert
+                      ? 'Service Interruption'
+                      : isMaint
+                      ? 'Preventive Maintenance'
+                      : isEvent
+                      ? 'Community Event'
+                      : 'General Notice';
+                    return (
                     <div
                       key={`ann-${ann.id || idx}`}
                       onClick={() =>
@@ -8350,16 +8481,38 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
                           read: true,
                         })
                       }
-                      className="bg-slate-900 border border-slate-800 hover:border-slate-700 rounded-2xl p-4 sm:p-5 shadow-md flex items-start justify-between gap-4 text-slate-100 transition cursor-pointer"
+                      className={`bg-slate-900 border rounded-2xl p-4 sm:p-5 shadow-md flex items-start justify-between gap-4 text-slate-100 transition cursor-pointer ${
+                        isAlert
+                          ? 'border-rose-500/40 hover:border-rose-400'
+                          : isMaint
+                          ? 'border-amber-500/40 hover:border-amber-400'
+                          : 'border-slate-800 hover:border-slate-700'
+                      }`}
                     >
                       <div className="flex items-start gap-3.5 min-w-0">
-                        <div className="p-2.5 bg-indigo-500/15 text-indigo-400 border border-indigo-500/30 rounded-xl shrink-0 mt-0.5">
+                        <div className={`p-2.5 border rounded-xl shrink-0 mt-0.5 ${
+                          isAlert
+                            ? 'bg-rose-500/15 text-rose-400 border-rose-500/30'
+                            : isMaint
+                            ? 'bg-amber-500/15 text-amber-400 border-amber-500/30'
+                            : isEvent
+                            ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                            : 'bg-sky-500/15 text-sky-400 border-sky-500/30'
+                        }`}>
                           <Bell className="h-5 w-5" />
                         </div>
                         <div className="space-y-1.5 min-w-0">
                           <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-400">
-                            <span className="font-semibold text-indigo-400 capitalize">
-                              {ann.category || (ann as any).type || 'Advisory'}
+                            <span className={`font-semibold ${
+                              isAlert
+                                ? 'text-rose-400'
+                                : isMaint
+                                ? 'text-amber-400'
+                                : isEvent
+                                ? 'text-emerald-400'
+                                : 'text-sky-400'
+                            }`}>
+                              {annCatLabel}
                             </span>
                             <span aria-hidden="true" className="text-slate-600">·</span>
                             <span className="font-mono tabular-nums text-slate-400">{ann.date}</span>
@@ -8371,7 +8524,8 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
                         </div>
                       </div>
                     </div>
-                  ))}
+                    );
+                  })}
                     </div>
                   )}
                 </>
@@ -8897,23 +9051,13 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
                 <span className="font-bold text-sky-400 print:text-blue-700">{receiptDetailModal.meterNumber}</span>
               </div>
               {(() => {
-                const resolvedPres =
-                  typeof receiptDetailModal.presentReading === 'number' && receiptDetailModal.presentReading > 0
-                    ? receiptDetailModal.presentReading
-                    : typeof receiptDetailModal.currentReading === 'number' && receiptDetailModal.currentReading > 0
-                      ? receiptDetailModal.currentReading
-                      : receiptDetailModal.presentReading ?? receiptDetailModal.currentReading;
-                const odo = computeOdometerConsumption(
-                  receiptDetailModal.previousReading,
-                  resolvedPres,
-                  receiptDetailModal.consumption
-                );
+                const odo = resolveReadingOdometer(receiptDetailModal);
                 return (
                   <>
                     <div className="flex justify-between gap-2">
                       <span className="text-slate-400 font-sans">Meter Reading:</span>
                       <span className="font-bold text-slate-200 print:text-slate-800">
-                        {formatOdometerReading(odo.previousReading)} → {formatOdometerReading(odo.currentReading)}
+                        {formatOdometerReading(odo.previousReading)} → {formatOdometerReading(odo.presentReading)}
                       </span>
                     </div>
                     <div className="flex justify-between gap-2">
@@ -9002,17 +9146,7 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
                   setIsDownloadingReceiptPdf(true);
                   try {
                     const st = getCanonicalBillSettlement(receiptDetailModal, consumerRecord.consumerType);
-                    const resolvedPres =
-                      typeof receiptDetailModal.presentReading === 'number' && receiptDetailModal.presentReading > 0
-                        ? receiptDetailModal.presentReading
-                        : typeof receiptDetailModal.currentReading === 'number' && receiptDetailModal.currentReading > 0
-                          ? receiptDetailModal.currentReading
-                          : receiptDetailModal.presentReading ?? receiptDetailModal.currentReading;
-                    const odo = computeOdometerConsumption(
-                      receiptDetailModal.previousReading,
-                      resolvedPres,
-                      receiptDetailModal.consumption
-                    );
+                    const odo = resolveReadingOdometer(receiptDetailModal);
                     await downloadOfficialReceiptPdf({
                       orNumber: receiptDetailModal.orNumber || receiptDetailModal.paymentReference || `OR-${receiptDetailModal.id}`,
                       cashierName: receiptDetailModal.cashierName || 'Official TWD Cashier',
@@ -9026,7 +9160,7 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
                       meterNumber: receiptDetailModal.meterNumber || consumerRecord.meterNumber,
                       consumption: odo.consumption,
                       previousReading: odo.previousReading,
-                      presentReading: odo.currentReading,
+                      presentReading: odo.presentReading,
                       basicCharge: st.basicCharge,
                       franchiseTax: st.franchiseTax,
                       arrears: st.arrears,
@@ -9083,6 +9217,36 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
             setIsBillDetailsOpen(false);
             setActiveTab('bills');
             handleStartPayment(r, 'full');
+          }}
+        />
+      )}
+
+      {/* OVERALL BILL COMPUTATION & DISCONNECTION NOTICE BREAKDOWN MODAL */}
+      {consumerRecord && (
+        <OverallBillComputationModal
+          isOpen={isOverallComputationOpen}
+          onClose={() => setIsOverallComputationOpen(false)}
+          consumer={consumerRecord}
+          billedReadings={billedReadings}
+          activeTariff={activeTariff}
+          delinquencySummary={delinquencySummary}
+          accountBillIncMap={accountBillIncMap}
+          liveDisplayBalance={liveDisplayBalance}
+          hasActiveDisconnectionNotice={hasActiveDisconnectionNotice}
+          hasApprovedExtensionUnderNotice={hasApprovedExtensionUnderNotice}
+          normalizedConsumerStatus={normalizedConsumerStatus}
+          initialTab={overallComputationTab}
+          onSettleBalance={() => {
+            handleConsumerTabChange('bills');
+            const targetBill = unpaidBills[0] || overdueBills[0] || latestBill;
+            if (targetBill) {
+              handleStartPayment(targetBill, 'full');
+            }
+          }}
+          onRequestExtension={() => setIsExtensionModalOpen(true)}
+          onViewBillDetails={(reading) => {
+            setBillDetailsReading(reading);
+            setIsBillDetailsOpen(true);
           }}
         />
       )}
@@ -9335,17 +9499,17 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
                         <td className="py-2 px-3.5 text-slate-400 font-mono tabular-nums">21 – 30 m³</td>
                         <td className="py-2 px-3.5 text-right font-mono tabular-nums text-white">₱{activeTariff.commercial.tier2_rate.toFixed(2)} / m³</td>
                       </tr>
-                      <tr className="hover:bg-slate-850">
+                      <tr className="hover:bg-slate-800/50">
                         <td className="py-2 px-3.5">Tier 3: Commercial</td>
                         <td className="py-2 px-3.5 text-slate-400 font-mono tabular-nums">31 – 40 m³</td>
                         <td className="py-2 px-3.5 text-right font-mono tabular-nums text-white">₱{activeTariff.commercial.tier3_rate.toFixed(2)} / m³</td>
                       </tr>
-                      <tr className="hover:bg-slate-850">
+                      <tr className="hover:bg-slate-800/50">
                         <td className="py-2 px-3.5">Tier 4: High Commercial</td>
                         <td className="py-2 px-3.5 text-slate-400 font-mono tabular-nums">41 – 50 m³</td>
                         <td className="py-2 px-3.5 text-right font-mono tabular-nums text-white">₱{activeTariff.commercial.tier4_rate.toFixed(2)} / m³</td>
                       </tr>
-                      <tr className="hover:bg-slate-850">
+                      <tr className="hover:bg-slate-800/50">
                         <td className="py-2 px-3.5">Tier 5: Industrial / Max</td>
                         <td className="py-2 px-3.5 text-slate-400 font-mono tabular-nums">51+ m³</td>
                         <td className="py-2 px-3.5 text-right font-mono tabular-nums text-white">₱{activeTariff.commercial.tier5_rate.toFixed(2)} / m³</td>
@@ -9363,27 +9527,27 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
                         <td className="py-2 px-3.5 text-slate-400 font-mono tabular-nums">1 – 10 m³</td>
                         <td className="py-2 px-3.5 text-right font-mono tabular-nums font-bold text-emerald-400">₱{activeTariff.residential.baseMinCharge.toFixed(2)}</td>
                       </tr>
-                      <tr className="hover:bg-slate-850">
+                      <tr className="hover:bg-slate-800/50">
                         <td className="py-2 px-3.5">Tier 1: Incremental</td>
                         <td className="py-2 px-3.5 text-slate-400 font-mono tabular-nums">11 – 20 m³</td>
                         <td className="py-2 px-3.5 text-right font-mono tabular-nums text-white">₱{activeTariff.residential.tier1_rate.toFixed(2)} / m³</td>
                       </tr>
-                      <tr className="hover:bg-slate-850">
+                      <tr className="hover:bg-slate-800/50">
                         <td className="py-2 px-3.5">Tier 2: Standard Domestic</td>
                         <td className="py-2 px-3.5 text-slate-400 font-mono tabular-nums">21 – 30 m³</td>
                         <td className="py-2 px-3.5 text-right font-mono tabular-nums text-white">₱{activeTariff.residential.tier2_rate.toFixed(2)} / m³</td>
                       </tr>
-                      <tr className="hover:bg-slate-850">
+                      <tr className="hover:bg-slate-800/50">
                         <td className="py-2 px-3.5">Tier 3: Moderate Domestic</td>
                         <td className="py-2 px-3.5 text-slate-400 font-mono tabular-nums">31 – 40 m³</td>
                         <td className="py-2 px-3.5 text-right font-mono tabular-nums text-white">₱{activeTariff.residential.tier3_rate.toFixed(2)} / m³</td>
                       </tr>
-                      <tr className="hover:bg-slate-850">
+                      <tr className="hover:bg-slate-800/50">
                         <td className="py-2 px-3.5">Tier 4: High Domestic</td>
                         <td className="py-2 px-3.5 text-slate-400 font-mono tabular-nums">41 – 50 m³</td>
                         <td className="py-2 px-3.5 text-right font-mono tabular-nums text-white">₱{activeTariff.residential.tier4_rate.toFixed(2)} / m³</td>
                       </tr>
-                      <tr className="hover:bg-slate-850">
+                      <tr className="hover:bg-slate-800/50">
                         <td className="py-2 px-3.5">Tier 5: Heavy Consumption</td>
                         <td className="py-2 px-3.5 text-slate-400 font-mono tabular-nums">51+ m³</td>
                         <td className="py-2 px-3.5 text-right font-mono tabular-nums text-white">₱{activeTariff.residential.tier5_rate.toFixed(2)} / m³</td>
@@ -9824,14 +9988,17 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
                       <strong className="text-white">{effectiveBillingPeriod}</strong>
                     </span>
                   )}
-                  {(isBilling || isPayment || isDisconnection) && linkedReading && (
-                    <span>
-                      <span className="text-slate-400">Readings: </span>
-                      <strong className="font-mono tabular-nums text-sky-300">
-                        {formatOdometerReading(linkedReading.previousReading)} → {formatOdometerReading(linkedReading.presentReading ?? linkedReading.currentReading)} ({linkedReading.consumption} m³)
-                      </strong>
-                    </span>
-                  )}
+                  {(isBilling || isPayment || isDisconnection) && linkedReading && (() => {
+                    const lnkOdo = resolveReadingOdometer(linkedReading);
+                    return (
+                      <span>
+                        <span className="text-slate-400">Readings: </span>
+                        <strong className="font-mono tabular-nums text-sky-300">
+                          {formatOdometerReading(lnkOdo.previousReading)} → {formatOdometerReading(lnkOdo.presentReading)} ({lnkOdo.consumption} m³)
+                        </strong>
+                      </span>
+                    );
+                  })()}
                   {effectiveOrNumber && (
                     <span>
                       <span className="text-slate-400">OR #: </span>
@@ -10214,7 +10381,7 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
       >
         {selectedUsageReadingModal && (() => {
           const r = selectedUsageReadingModal;
-          const presIdx = r.presentReading ?? r.currentReading;
+          const modalOdo = resolveReadingOdometer(r);
           const billIssued = isOfficialBillIssued(r);
           const isCleared = isConsumerBillCleared(r);
           const estCost = calculateCostOf(r, consumerRecord?.consumerType);
@@ -10263,17 +10430,17 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
                   items={[
                     {
                       label: 'Previous Dial',
-                      value: formatOdometerReading(r.previousReading),
+                      value: formatOdometerReading(modalOdo.previousReading),
                       mono: true,
                     },
                     {
                       label: 'Present Dial',
-                      value: formatOdometerReading(presIdx),
+                      value: formatOdometerReading(modalOdo.presentReading),
                       mono: true,
                     },
                     {
                       label: 'Consumption',
-                      value: `${r.consumption} m³`,
+                      value: `${modalOdo.consumption} m³`,
                       tone: 'info',
                       mono: true,
                     },
@@ -10425,7 +10592,7 @@ export default function ConsumerPortal({ currentUser, onLogout }: ConsumerPortal
               <label className="block text-xs font-semibold text-slate-300 mb-1.5">
                 Select Requested Extension Period
               </label>
-              <div className="grid grid-cols-5 gap-2">
+              <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
                 {[3, 5, 7, 10, 15].map((days) => (
                   <button
                     key={days}

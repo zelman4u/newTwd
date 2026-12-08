@@ -21,6 +21,7 @@ import {
   WRITE_QUOTA_SESSION_KEY,
   READ_QUOTA_SESSION_KEY,
   isFirestoreTransportPaused,
+  isSessionQuotaCooldownActive,
   markFirestoreTransportPaused,
   getNextPacificMidnightMs,
 } from '../firebase';
@@ -60,7 +61,7 @@ import {
   compareUsersCanonical,
   ensureMeterSerialNumber,
 } from '../utils/canonicalSort';
-import { computeOdometerConsumption, normalizeOdometerReading } from '../utils/odometer';
+import { computeOdometerConsumption, normalizeOdometerReading, resolveReadingOdometer } from '../utils/odometer';
 import { STANDARD_BARANGAYS } from '../constants';
 import {
   safeStorageGetItem,
@@ -70,6 +71,7 @@ import {
 } from './storageSafe';
 import {
   mergeReadingRecordCanonical,
+  normalizeReadingToOfficialBaseline,
   sanitizeMultiBillDuplicateArrears,
   evaluateCanonicalAccountDelinquency,
   isOfficialBillIssued,
@@ -1543,35 +1545,30 @@ export function startRealtimeFirestoreListeners(roleHint?: string) {
 
           localReadings.forEach((lr) => {
             if (lr?.id && !deletedReads.has(String(lr.id).trim())) {
-              const odo = computeOdometerConsumption(
-                lr.previousReading,
-                lr.currentReading ?? lr.presentReading,
-                lr.consumption
+              const odo = resolveReadingOdometer(lr);
+              mergedMap.set(
+                lr.id,
+                normalizeReadingToOfficialBaseline({
+                  ...lr,
+                  previousReading: odo.previousReading,
+                  presentReading: odo.currentReading,
+                  currentReading: odo.currentReading,
+                  consumption: odo.consumption,
+                })
               );
-              mergedMap.set(lr.id, {
-                ...lr,
-                previousReading: odo.previousReading,
-                presentReading: odo.currentReading,
-                currentReading: odo.currentReading,
-                consumption: odo.consumption,
-              });
             }
           });
 
           cloudReadings.forEach((cr) => {
             if (!cr?.id || deletedReads.has(String(cr.id).trim())) return;
-            const odo = computeOdometerConsumption(
-              cr.previousReading,
-              cr.currentReading ?? cr.presentReading,
-              cr.consumption
-            );
-            const normalizedCr: MeterReading = {
+            const odo = resolveReadingOdometer(cr);
+            const normalizedCr: MeterReading = normalizeReadingToOfficialBaseline({
               ...cr,
               previousReading: odo.previousReading,
               presentReading: odo.currentReading,
               currentReading: odo.currentReading,
               consumption: odo.consumption,
-            };
+            });
             const existingLocal = mergedMap.get(cr.id);
             if (!existingLocal) {
               mergedMap.set(cr.id, mergeReadingRecordCanonical(undefined, normalizedCr));
@@ -1594,21 +1591,46 @@ export function startRealtimeFirestoreListeners(roleHint?: string) {
                 const nextCons = consList.map((c) => {
                   if (!isRealIssuedAccountNumber(c.accountNumber)) return c;
                   const cAccUpper = c.accountNumber.trim().toUpperCase();
+                  const cMeterRaw = String(c.meterNumber || '').trim().toUpperCase();
+                  const cMeterUpper =
+                    cMeterRaw && !cMeterRaw.startsWith('PENDING') && cMeterRaw !== 'UNASSIGNED'
+                      ? cMeterRaw
+                      : '';
                   const accountIssuedBills = finalReadings.filter(
                     (r) =>
                       r &&
                       r.status !== 'cancelled' &&
-                      String(r.accountNumber || '').trim().toUpperCase() === cAccUpper &&
+                      (String(r.accountNumber || '').trim().toUpperCase() === cAccUpper ||
+                        (cMeterUpper && String(r.meterNumber || '').trim().toUpperCase() === cMeterUpper)) &&
                       isOfficialBillIssued(r)
                   );
-                  if (accountIssuedBills.length === 0) return c;
+                  const normStatus = normalizeConsumerStatus(c.status, c.isDisconnected);
+                  const isNotice = normStatus === 'Disconnection Notice';
+                  const isDisc = normStatus === 'disconnected';
+                  if (accountIssuedBills.length === 0) {
+                    if ((c.outstandingBalance || 0) > 0.009) {
+                      consUpdated = true;
+                      return {
+                        ...c,
+                        outstandingBalance: 0,
+                        ...(isNotice && !c.manualDisconnectionNotice
+                          ? {
+                              status: 'active' as const,
+                              isDisconnected: false,
+                              disconnectionNoticeDate: undefined,
+                              disconnectionCutoffDate: undefined,
+                              gracePeriodOverdueDays: 0,
+                              unpaidCyclesCount: 0,
+                            }
+                          : {}),
+                      };
+                    }
+                    return c;
+                  }
                   const expectedUnpaidCycles = Number(c.unpaidCyclesCount || 0);
                   const hasCompleteLedger = expectedUnpaidCycles < 2 || accountIssuedBills.length >= expectedUnpaidCycles;
                   const delinq = evaluateCanonicalAccountDelinquency(accountIssuedBills, c, c.consumerType);
                   const exactBal = delinq.outstandingBalance;
-                  const normStatus = normalizeConsumerStatus(c.status, c.isDisconnected);
-                  const isNotice = normStatus === 'Disconnection Notice';
-                  const isDisc = normStatus === 'disconnected';
                   const isExtActive = isConsumerExtensionActive(c);
                   if (isNotice && hasCompleteLedger && (exactBal <= 0.5 || (!delinq.isGracePeriodNoticeEligible && delinq.overdueBills.length === 0))) {
                     consUpdated = true;
@@ -3049,7 +3071,7 @@ async function runFirestoreRestStructuredQuery(
   }
 
   const task = (async (): Promise<Record<string, any>[]> => {
-    if (isReadQuotaOnlyExceeded()) return [];
+    if (isReadQuotaOnlyExceeded() || isSessionQuotaCooldownActive()) return [];
     const controller = new AbortController();
     const abortOnQuota = () => {
       try {
@@ -3162,19 +3184,15 @@ export async function fetchConsumerReadingsFromFirestore(params: {
       if (!raw) return;
       const id = String(raw.id || docId || '').trim();
       if (!id) return;
-      const odo = computeOdometerConsumption(
-        raw.previousReading,
-        raw.currentReading ?? raw.presentReading,
-        raw.consumption
-      );
-      const normalized: MeterReading = {
+      const odo = resolveReadingOdometer(raw);
+      const normalized: MeterReading = normalizeReadingToOfficialBaseline({
         ...raw,
         id,
         previousReading: odo.previousReading,
         presentReading: odo.currentReading,
         currentReading: odo.currentReading,
         consumption: odo.consumption,
-      };
+      });
       const prev = readingMap.get(id);
       readingMap.set(id, prev ? mergeReadingRecordCanonical(prev, normalized) : normalized);
     };
@@ -3369,7 +3387,7 @@ let tariffCache: { ts: number; data: Record<string, any> | null } | null = null;
  * (with HTTPS REST fallback ONLY if SDK transport failed) and caches briefly.
  */
 export async function fetchTariffConfigFromFirestore(): Promise<Record<string, any> | null> {
-  if (isReadQuotaOnlyExceeded()) return null;
+  if (isReadQuotaOnlyExceeded() || isSessionQuotaCooldownActive()) return null;
   if (tariffCache && Date.now() - tariffCache.ts < 60_000) {
     return tariffCache.data;
   }
@@ -3380,7 +3398,7 @@ export async function fetchTariffConfigFromFirestore(): Promise<Record<string, a
   tariffInFlight = (async (): Promise<Record<string, any> | null> => {
     let cloudCfg: Record<string, any> | null = null;
     let sdkSuccess = false;
-    if (!isFirestoreReadQuotaExceeded() && !isFirestoreTransportPaused()) {
+    if (!isFirestoreReadQuotaExceeded() && !isSessionQuotaCooldownActive() && !isFirestoreTransportPaused()) {
       try {
         const snap = await withReadTimeout(getDoc(doc(db, COLLECTIONS.SETTINGS, 'tariff_config')), 5500);
         if (snap.exists()) {
@@ -3392,7 +3410,7 @@ export async function fetchTariffConfigFromFirestore(): Promise<Record<string, a
       }
     }
 
-    if (!sdkSuccess && !cloudCfg && !isReadQuotaOnlyExceeded()) {
+    if (!sdkSuccess && !cloudCfg && !isReadQuotaOnlyExceeded() && !isSessionQuotaCooldownActive()) {
       try {
         const dbId = firebaseConfig.firestoreDatabaseId || '(default)';
         const url = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${dbId}/documents/${COLLECTIONS.SETTINGS}/tariff_config?key=${firebaseConfig.apiKey}`;

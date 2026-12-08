@@ -13,3 +13,5 @@ export * from './MonthlyUsageReportModal';
 export * from './OverdueBillBanner';
 export * from './UploadReceiptModal';
 export * from './ConsumerReportsSection';
+export * from './OverallBillComputationModal';
+

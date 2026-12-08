@@ -199,7 +199,7 @@ export const NotificationItemCard: React.FC<NotificationItemCardProps> = ({
       }
     }}
     className={`w-full text-left px-4 py-2.5 hover:bg-slate-800/65 transition cursor-pointer flex items-start gap-2.5 group ${
-      isUnread ? 'bg-sky-950/25 border-l-2 border-l-sky-400' : ''
+      isUnread ? 'bg-sky-950/25' : ''
     }`}
   >
     <div className={`shrink-0 mt-0.5 ${NOTIF_TONE_LABEL[tone]}`}>

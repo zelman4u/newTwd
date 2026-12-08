@@ -900,7 +900,7 @@ export function ConsumerReportsSection({
               <label className="block text-xs font-semibold text-slate-300">
                 Incident Severity / Urgency Level
               </label>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <button
                   type="button"
                   onClick={() => setUrgency('normal')}

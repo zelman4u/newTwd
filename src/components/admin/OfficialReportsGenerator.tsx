@@ -1758,47 +1758,99 @@ export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> =
     }
   };
 
+  const reportDescriptions: Record<ReportCategory, { label: string; desc: string }> = {
+    consolidated_master: {
+      label: 'Master Billing & Collection Report',
+      desc: 'Complete district-wide summary of billed amounts, collections, and balances by barangay.',
+    },
+    daily_accomplishment: {
+      label: 'Daily Reading Accomplishment',
+      desc: 'Day-by-day meter reading progress and field reader quota completion.',
+    },
+    unread_meter: {
+      label: 'Unread Meter Report',
+      desc: 'Accounts still waiting for a meter reading this period, with pending count and notes.',
+    },
+    consumption_trend: {
+      label: 'Consumption & Monthly Trend',
+      desc: 'Water usage volume comparison across periods and consumption brackets.',
+    },
+    billing_prep: {
+      label: 'Billing Preparation & Export',
+      desc: 'Pre-billing consumer ledger with verified readings and computed tariff charges.',
+    },
+    consumption: {
+      label: 'Water Volume by Barangay',
+      desc: 'Total cubic meters consumed broken down by barangay and account type.',
+    },
+    collection: {
+      label: 'Collections Inflow Ledger',
+      desc: 'Settled payments and cashier receipts recorded during the selected period.',
+    },
+    pending_ar: {
+      label: 'Pending Receivables (Unpaid)',
+      desc: 'Outstanding unpaid water bills and remaining balances awaiting settlement.',
+    },
+    summary_matrix: {
+      label: 'Billed vs. Collected Matrix',
+      desc: 'Side-by-side comparison of total assessments against actual collections.',
+    },
+    barangay_performance: {
+      label: 'Barangay Performance Audit',
+      desc: 'Zone-by-zone reading coverage, collection rate, and delinquency overview.',
+    },
+    arrears_ledger: {
+      label: 'Aged Arrears & Delinquency',
+      desc: 'Accounts with overdue balances eligible for follow-up or disconnection notice.',
+    },
+    billing: {
+      label: 'Billing Statement Register',
+      desc: 'Itemized water billing register for the selected filters.',
+    },
+    reading_status: {
+      label: 'Meter Reading Status',
+      desc: 'Verification status of recorded field meter readings.',
+    },
+    meter_reader_perf: {
+      label: 'Meter Reader Performance',
+      desc: 'Field officer reading counts and route coverage.',
+    },
+    abnormal_consumption: {
+      label: 'Abnormal Consumption Alerts',
+      desc: 'Accounts showing unusually high or flagged water usage.',
+    },
+  };
+
+  const activeReportMeta = reportDescriptions[reportCategory] || reportDescriptions.consolidated_master;
+  const hasActiveFilters =
+    selectedMonth !== 'All Months' ||
+    selectedBarangay !== 'All' ||
+    selectedConsumerType !== 'All' ||
+    selectedReader !== 'All';
+
   return (
-    <div className="space-y-6" id="official-reports-generator">
-      {/* Module Banner */}
-      <div className="bg-slate-900 text-white rounded-3xl border border-slate-800 p-6 shadow-xl no-print">
-        <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 border-b border-slate-800 pb-5">
-          <div className="flex items-center space-x-4">
-            <div className="h-16 w-16 bg-slate-950 rounded-2xl border border-slate-700 p-1.5 flex items-center justify-center shrink-0 shadow-lg">
-              <img 
-                src={OFFICIAL_LOGO_URL} 
-                alt="Tagoloan Water District Logo"
-                referrerPolicy="no-referrer"
-                onError={(e) => {
-                  (e.target as HTMLImageElement).src = FALLBACK_LOGO_URL;
-                }}
-                className="w-full h-full object-contain"
-              />
-            </div>
-            <div>
-              <div className="flex items-center space-x-2">
-                <span className="bg-blue-600 text-white text-[10px] font-black uppercase px-2.5 py-0.5 rounded-md tracking-widest">
-                  OFFICIAL WATER DISTRICT REPORTS
-                </span>
-                <span className="text-slate-400 text-xs font-mono">REPUBLIC OF THE PHILIPPINES</span>
-              </div>
-              <h2 className="text-xl font-black tracking-tight text-white mt-1">
-                TAGOLOAN WATER DISTRICT REPORT GENERATION CENTER
-              </h2>
-              <p className="text-xs text-slate-300 mt-0.5">
-                Consolidated and itemized reports filtered by Zone, Month, Meter Readers, and Billing Cycle. Verified compliant with PD 198.
-              </p>
-            </div>
+    <div className="space-y-5" id="official-reports-generator">
+      {/* Unified, Easy-to-Use Report & Filter Bar */}
+      <div className="bg-slate-900 text-white rounded-2xl border border-slate-800 divide-y divide-slate-800 no-print">
+        {/* Top Row: Selected Report Title + Clean Export Actions */}
+        <div className="p-5 flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
+          <div className="min-w-0">
+            <h2 className="text-base sm:text-lg font-bold text-white tracking-tight">
+              {activeReportMeta.label}
+            </h2>
+            <p className="text-xs sm:text-sm text-slate-400 mt-0.5 leading-relaxed">
+              {activeReportMeta.desc}
+            </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 w-full lg:w-auto">
+          <div className="flex flex-wrap items-center gap-2 shrink-0 w-full lg:w-auto">
             <button
               type="button"
               onClick={handleDownloadPDF}
               disabled={isGeneratingPdf || isGeneratingAllPdf}
-              className="px-4 py-2.5 bg-blue-600 hover:bg-blue-500 active:bg-blue-700 text-white font-bold text-xs uppercase tracking-wider rounded-xl transition-all flex items-center justify-center space-x-2 shadow-lg cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
+              className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white font-medium text-xs sm:text-sm rounded-xl transition inline-flex items-center gap-2 cursor-pointer disabled:opacity-50 whitespace-nowrap"
             >
-              <Download className="h-4 w-4" />
+              <Download className="h-4 w-4 shrink-0" />
               <span>{isGeneratingPdf ? 'Generating PDF...' : 'Download PDF'}</span>
             </button>
             <button
@@ -1807,10 +1859,10 @@ export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> =
                 setPrintScope('single');
                 setShowPrintModal(true);
               }}
-              className="px-4 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-100 font-bold text-xs uppercase tracking-wider rounded-xl transition flex items-center space-x-2 border border-slate-700 cursor-pointer whitespace-nowrap shrink-0"
+              className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-100 font-medium text-xs sm:text-sm rounded-xl transition inline-flex items-center gap-1.5 border border-slate-700 cursor-pointer whitespace-nowrap"
             >
-              <Printer className="h-4 w-4" />
-              <span>Print Selected</span>
+              <Printer className="h-4 w-4 text-sky-400 shrink-0" />
+              <span>Print</span>
             </button>
             <button
               type="button"
@@ -1818,312 +1870,173 @@ export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> =
                 setPrintScope('all');
                 setShowPrintModal(true);
               }}
-              className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs uppercase tracking-wider rounded-xl transition flex items-center space-x-2 shadow-lg cursor-pointer whitespace-nowrap shrink-0"
+              className="px-3.5 py-2 bg-slate-950 hover:bg-slate-800 text-slate-300 hover:text-white font-medium text-xs sm:text-sm rounded-xl transition inline-flex items-center gap-1.5 border border-slate-800 cursor-pointer whitespace-nowrap"
               title="Open Print Preview containing all 11 official reports together"
             >
-              <Layers className="h-4 w-4" />
-              <span>Print All Reports ({ALL_PRINTABLE_REPORTS.length})</span>
+              <Layers className="h-4 w-4 text-emerald-400 shrink-0" />
+              <span>Print All ({ALL_PRINTABLE_REPORTS.length})</span>
             </button>
             <button
               type="button"
               onClick={handleDownloadAllPDF}
               disabled={isGeneratingAllPdf || isGeneratingPdf}
-              className="px-4 py-2.5 bg-slate-950 hover:bg-slate-800 text-emerald-300 font-bold text-xs uppercase tracking-wider rounded-xl transition flex items-center space-x-2 border border-emerald-700/60 cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
+              className="px-3.5 py-2 bg-slate-950 hover:bg-slate-800 text-slate-300 hover:text-white font-medium text-xs sm:text-sm rounded-xl transition inline-flex items-center gap-1.5 border border-slate-800 cursor-pointer disabled:opacity-50 whitespace-nowrap"
               title="Download a single combined multi-page PDF with all 11 official reports"
             >
-              <FileDown className="h-4 w-4" />
-              <span>{isGeneratingAllPdf ? 'Bundling All PDF...' : 'Download All (PDF)'}</span>
+              <FileDown className="h-4 w-4 text-emerald-400 shrink-0" />
+              <span>{isGeneratingAllPdf ? 'Bundling...' : 'All PDF'}</span>
             </button>
           </div>
         </div>
 
-        {/* 1. FILTER MATRIX (Hierarchy: Year -> Month -> Barangay -> Type -> Reader) */}
-        <div className="pt-5 space-y-4">
-          <div className="flex items-center space-x-2 text-xs font-black uppercase text-slate-300 tracking-wider">
-            <Filter className="h-4 w-4 text-blue-400" />
-            <span>CONSOLIDATION & FILTER CRITERIA MATRIX</span>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-            {/* Billing Year */}
-            <div className="bg-slate-950/80 border border-slate-800 rounded-xl p-3 space-y-1">
-              <label className="text-[10px] font-black uppercase tracking-wider text-slate-400 block">Billing Year</label>
+        {/* Bottom Row: Simple Report Picker & Filters */}
+        <div className="p-5 space-y-3.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
+            {/* Report Selector */}
+            <div className="sm:col-span-2 space-y-1">
+              <label htmlFor="report-category-select" className="text-xs font-medium text-slate-400 block">
+                Select Report
+              </label>
               <select
+                id="report-category-select"
+                value={reportCategory}
+                onChange={(e) => setReportCategory(e.target.value as ReportCategory)}
+                className="w-full bg-slate-950 border border-slate-700/80 focus:border-sky-500 rounded-xl text-white font-medium text-sm py-2 px-3 focus:outline-none cursor-pointer"
+              >
+                <optgroup label="Billing & Financial Reports">
+                  <option value="consolidated_master">Master Billing &amp; Collection Report</option>
+                  <option value="billing_prep">Billing Preparation &amp; Export</option>
+                  <option value="collection">Collections Inflow Ledger</option>
+                  <option value="pending_ar">Pending Receivables (Unpaid)</option>
+                  <option value="summary_matrix">Billed vs. Collected Matrix</option>
+                  <option value="arrears_ledger">Aged Arrears &amp; Delinquency</option>
+                </optgroup>
+                <optgroup label="Field Operations & Usage Reports">
+                  <option value="daily_accomplishment">Daily Reading Accomplishment</option>
+                  <option value="unread_meter">
+                    Unread Meter Report ({unreadMetersData.totalUnread} pending)
+                  </option>
+                  <option value="consumption_trend">
+                    Consumption &amp; Monthly Trend ({consumptionTrendData.currentM3} m³)
+                  </option>
+                  <option value="consumption">Water Volume by Barangay</option>
+                  <option value="barangay_performance">Barangay Performance Audit</option>
+                </optgroup>
+              </select>
+            </div>
+
+            {/* Year */}
+            <div className="space-y-1">
+              <label htmlFor="report-year-select" className="text-xs font-medium text-slate-400 block">
+                Year
+              </label>
+              <select
+                id="report-year-select"
                 value={selectedYear}
                 onChange={(e) => setSelectedYear(e.target.value)}
-                className="w-full bg-slate-900 border border-slate-700 rounded-lg text-white font-bold text-xs p-2 focus:outline-none focus:border-blue-500 cursor-pointer"
+                className="w-full bg-slate-950 border border-slate-700/80 focus:border-sky-500 rounded-xl text-white text-sm font-mono tabular-nums py-2 px-3 focus:outline-none cursor-pointer"
               >
-                {years.map(y => (
-                  <option key={y} value={y}>{y}</option>
+                {years.map((y) => (
+                  <option key={y} value={y}>
+                    {y}
+                  </option>
                 ))}
               </select>
             </div>
 
-            {/* Billing Month */}
-            <div className="bg-slate-950/80 border border-slate-800 rounded-xl p-3 space-y-1">
-              <label className="text-[10px] font-black uppercase tracking-wider text-slate-400 block">Billing Month & Schedule</label>
+            {/* Month */}
+            <div className="space-y-1">
+              <label htmlFor="report-month-select" className="text-xs font-medium text-slate-400 block">
+                Month
+              </label>
               <select
+                id="report-month-select"
                 value={selectedMonth}
                 onChange={(e) => setSelectedMonth(e.target.value)}
-                className="w-full bg-slate-900 border border-slate-700 rounded-lg text-white font-bold text-xs p-2 focus:outline-none focus:border-blue-500 cursor-pointer"
+                className="w-full bg-slate-950 border border-slate-700/80 focus:border-sky-500 rounded-xl text-white text-sm py-2 px-3 focus:outline-none cursor-pointer"
               >
-                {months.map(m => (
-                  <option key={m} value={m}>{m}</option>
+                {months.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
                 ))}
               </select>
             </div>
 
-            {/* Barangay / Area */}
-            <div className="bg-slate-950/80 border border-slate-800 rounded-xl p-3 space-y-1">
-              <label className="text-[10px] font-black uppercase tracking-wider text-slate-400 block">Barangay Zone</label>
+            {/* Barangay */}
+            <div className="space-y-1">
+              <label htmlFor="report-barangay-select" className="text-xs font-medium text-slate-400 block">
+                Barangay
+              </label>
               <select
+                id="report-barangay-select"
                 value={selectedBarangay}
                 onChange={(e) => setSelectedBarangay(e.target.value)}
-                className="w-full bg-slate-900 border border-slate-700 rounded-lg text-white font-bold text-xs p-2 focus:outline-none focus:border-blue-500 cursor-pointer"
+                className="w-full bg-slate-950 border border-slate-700/80 focus:border-sky-500 rounded-xl text-white text-sm py-2 px-3 focus:outline-none cursor-pointer"
               >
-                <option value="All">All Barangays (All Zones)</option>
-                {barangayNames.map(b => (
-                  <option key={b} value={b}>{b}</option>
+                <option value="All">All Barangays</option>
+                {barangayNames.map((b) => (
+                  <option key={b} value={b}>
+                    {b}
+                  </option>
                 ))}
               </select>
             </div>
 
-            {/* Consumer Type / Classification */}
-            <div className="bg-slate-950/80 border border-slate-800 rounded-xl p-3 space-y-1">
-              <label className="text-[10px] font-black uppercase tracking-wider text-slate-400 block">Consumer Classification</label>
+            {/* Classification */}
+            <div className="space-y-1">
+              <label htmlFor="report-class-select" className="text-xs font-medium text-slate-400 block">
+                Account Type
+              </label>
               <select
+                id="report-class-select"
                 value={selectedConsumerType}
                 onChange={(e) => setSelectedConsumerType(e.target.value)}
-                className="w-full bg-slate-900 border border-slate-700 rounded-lg text-white font-bold text-xs p-2 focus:outline-none focus:border-blue-500 cursor-pointer"
+                className="w-full bg-slate-950 border border-slate-700/80 focus:border-sky-500 rounded-xl text-white text-sm py-2 px-3 focus:outline-none cursor-pointer"
               >
-                <option value="All">All Classifications</option>
-                <option value="Residential">Residential (RES)</option>
-                <option value="Commercial">Commercial (COMM)</option>
-                <option value="Government">Government / Institutional</option>
+                <option value="All">All Types</option>
+                <option value="Residential">Residential</option>
+                <option value="Commercial">Commercial</option>
+                <option value="Government">Government</option>
               </select>
             </div>
+          </div>
 
-            {/* Meter Reader (Multi-Area Assigned) */}
-            <div className="bg-slate-950/80 border border-slate-800 rounded-xl p-3 space-y-1">
-              <label className="text-[10px] font-black uppercase tracking-wider text-slate-400 block">Meter Reader Officer</label>
+          {/* Secondary Reader Filter & Quick Reset */}
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+            <div className="flex items-center gap-2.5">
+              <label htmlFor="report-reader-select" className="text-xs font-medium text-slate-400 shrink-0">
+                Meter Reader:
+              </label>
               <select
+                id="report-reader-select"
                 value={selectedReader}
                 onChange={(e) => setSelectedReader(e.target.value)}
-                className="w-full bg-slate-900 border border-slate-700 rounded-lg text-white font-bold text-xs p-2 focus:outline-none focus:border-blue-500 cursor-pointer"
+                className="bg-slate-950 border border-slate-700/80 focus:border-sky-500 rounded-lg text-slate-200 text-xs py-1.5 px-2.5 focus:outline-none cursor-pointer"
               >
-                <option value="All">All Meter Readers (Multi-Area)</option>
-                {readerNames.map(r => (
-                  <option key={r} value={r}>{r}</option>
+                <option value="All">All Meter Readers</option>
+                {readerNames.map((r) => (
+                  <option key={r} value={r}>
+                    {r}
+                  </option>
                 ))}
               </select>
             </div>
-          </div>
-        </div>
 
-        {/* 2. REPORT CATEGORY SELECTOR TABS */}
-        <div className="pt-6 space-y-4">
-          {/* PRIMARY REQUIRED REPORTS SECTION */}
-          <div>
-            <div className="flex items-center space-x-2 mb-2">
-              <FileSpreadsheet className="h-3.5 w-3.5 text-blue-400" />
-              <label className="text-[10px] font-black uppercase tracking-wider text-slate-400">
-                Official Regulatory Reports (Operations & Audits)
-              </label>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
-              {/* Report 1: Daily Reading Accomplishment */}
+            {hasActiveFilters && (
               <button
                 type="button"
-                onClick={() => setReportCategory('daily_accomplishment')}
-                className={`p-3.5 rounded-xl text-left font-black transition border cursor-pointer ${
-                  reportCategory === 'daily_accomplishment'
-                    ? 'bg-blue-600 text-white border-blue-500 shadow-md ring-2 ring-blue-500/30'
-                    : 'bg-slate-950/80 text-slate-200 border-slate-800 hover:bg-slate-800 hover:border-slate-700'
-                }`}
+                onClick={() => {
+                  setSelectedMonth('All Months');
+                  setSelectedBarangay('All');
+                  setSelectedConsumerType('All');
+                  setSelectedReader('All');
+                }}
+                className="text-xs font-medium text-sky-400 hover:text-sky-300 transition cursor-pointer"
               >
-                <div className="flex items-center justify-between text-[10px] uppercase font-bold opacity-90 mb-1">
-                  <span>Report 1</span>
-                  <span className={`px-1.5 py-0.5 rounded text-[9px] font-mono ${
-                    reportCategory === 'daily_accomplishment'
-                      ? 'bg-black/25 text-white'
-                      : 'bg-slate-900 text-slate-300 border border-slate-800'
-                  }`}>Field Telemetry</span>
-                </div>
-                <div className="font-black text-sm truncate">
-                  Daily Accomplishment
-                </div>
-                <div className="text-[11px] opacity-80 mt-0.5 truncate">Day-by-day readings & quota completion</div>
+                Reset filters
               </button>
-
-              {/* Report 2: Unread Meter Report */}
-              <button
-                type="button"
-                onClick={() => setReportCategory('unread_meter')}
-                className={`p-3.5 rounded-xl text-left font-black transition border cursor-pointer ${
-                  reportCategory === 'unread_meter'
-                    ? 'bg-blue-600 text-white border-blue-500 shadow-md ring-2 ring-blue-500/30'
-                    : 'bg-slate-950/80 text-slate-200 border-slate-800 hover:bg-slate-800 hover:border-slate-700'
-                }`}
-              >
-                <div className="flex items-center justify-between text-[10px] uppercase font-bold opacity-90 mb-1">
-                  <span>Report 2</span>
-                  <span className={`px-1.5 py-0.5 rounded text-[9px] font-mono tabular-nums ${
-                    reportCategory === 'unread_meter'
-                      ? 'bg-black/25 text-white'
-                      : 'bg-rose-950/60 text-rose-300 border border-rose-800/60'
-                  }`}>{unreadMetersData.totalUnread} Pending</span>
-                </div>
-                <div className="font-black text-sm truncate">
-                  Unread Meter Report
-                </div>
-                <div className="text-[11px] opacity-80 mt-0.5 truncate">Pending meters, obstacles & est. recovery</div>
-              </button>
-
-              {/* Report 3: Consumption Report and Consumption Trend Report */}
-              <button
-                type="button"
-                onClick={() => setReportCategory('consumption_trend')}
-                className={`p-3.5 rounded-xl text-left font-black transition border cursor-pointer ${
-                  reportCategory === 'consumption_trend'
-                    ? 'bg-blue-600 text-white border-blue-500 shadow-md ring-2 ring-blue-500/30'
-                    : 'bg-slate-950/80 text-slate-200 border-slate-800 hover:bg-slate-800 hover:border-slate-700'
-                }`}
-              >
-                <div className="flex items-center justify-between text-[10px] uppercase font-bold opacity-90 mb-1">
-                  <span>Report 3</span>
-                  <span className={`px-1.5 py-0.5 rounded text-[9px] font-mono tabular-nums ${
-                    reportCategory === 'consumption_trend'
-                      ? 'bg-black/25 text-white'
-                      : 'bg-blue-950/60 text-blue-300 border border-blue-800/60'
-                  }`}>{consumptionTrendData.currentM3} m³</span>
-                </div>
-                <div className="font-black text-sm truncate">
-                  Consumption & Trend
-                </div>
-                <div className="text-[11px] opacity-80 mt-0.5 truncate">Volume dynamics, MoM delta & brackets</div>
-              </button>
-
-              {/* Report 4: Billing Export or Billing Preparation Report */}
-              <button
-                type="button"
-                onClick={() => setReportCategory('billing_prep')}
-                className={`p-3.5 rounded-xl text-left font-black transition border cursor-pointer ${
-                  reportCategory === 'billing_prep'
-                    ? 'bg-blue-600 text-white border-blue-500 shadow-md ring-2 ring-blue-500/30'
-                    : 'bg-slate-950/80 text-slate-200 border-slate-800 hover:bg-slate-800 hover:border-slate-700'
-                }`}
-              >
-                <div className="flex items-center justify-between text-[10px] uppercase font-bold opacity-90 mb-1">
-                  <span>Report 4</span>
-                  <span className={`px-1.5 py-0.5 rounded text-[9px] font-mono ${
-                    reportCategory === 'billing_prep'
-                      ? 'bg-black/25 text-white'
-                      : 'bg-emerald-950/60 text-emerald-300 border border-emerald-800/60'
-                  }`}>CSV / PDF</span>
-                </div>
-                <div className="font-black text-sm truncate">
-                  Billing Export / Prep
-                </div>
-                <div className="text-[11px] opacity-80 mt-0.5 truncate">Pre-billing ledger, tariffs & export</div>
-              </button>
-            </div>
-          </div>
-
-          {/* ADDITIONAL DIVISIONAL & GENERAL REGISTERS */}
-          <div>
-            <label className="text-[10px] font-black uppercase tracking-wider text-slate-400 block mb-2">General & Financial Ledgers</label>
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-2 text-xs">
-              <button
-                type="button"
-                onClick={() => setReportCategory('consolidated_master')}
-                className={`p-2.5 rounded-xl text-left font-black transition border cursor-pointer ${
-                  reportCategory === 'consolidated_master'
-                    ? 'bg-blue-600 text-white border-blue-500 shadow-md ring-2 ring-blue-500/30'
-                    : 'bg-slate-950/80 text-slate-300 border-slate-800 hover:bg-slate-800 hover:border-slate-700'
-                }`}
-              >
-                <div className="text-[9px] uppercase opacity-75">Master</div>
-                <div className="font-black truncate">Billing & Collection</div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setReportCategory('consumption')}
-                className={`p-2.5 rounded-xl text-left font-black transition border cursor-pointer ${
-                  reportCategory === 'consumption'
-                    ? 'bg-blue-600 text-white border-blue-500 shadow-md ring-2 ring-blue-500/30'
-                    : 'bg-slate-950/80 text-slate-300 border-slate-800 hover:bg-slate-800 hover:border-slate-700'
-                }`}
-              >
-                <div className="text-[9px] opacity-75">Summary</div>
-                <div className="font-extrabold truncate">Volume by Zone</div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setReportCategory('collection')}
-                className={`p-2.5 rounded-xl text-left font-black transition border cursor-pointer ${
-                  reportCategory === 'collection'
-                    ? 'bg-blue-600 text-white border-blue-500 shadow-md ring-2 ring-blue-500/30'
-                    : 'bg-slate-950/80 text-slate-300 border-slate-800 hover:bg-slate-800 hover:border-slate-700'
-                }`}
-              >
-                <div className="text-[9px] opacity-75">Ledger</div>
-                <div className="font-extrabold truncate">Collections Inflow</div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setReportCategory('pending_ar')}
-                className={`p-2.5 rounded-xl text-left font-black transition border cursor-pointer ${
-                  reportCategory === 'pending_ar'
-                    ? 'bg-blue-600 text-white border-blue-500 shadow-md ring-2 ring-blue-500/30'
-                    : 'bg-slate-950/80 text-slate-300 border-slate-800 hover:bg-slate-800 hover:border-slate-700'
-                }`}
-              >
-                <div className="text-[9px] opacity-75">AR</div>
-                <div className="font-extrabold truncate">Pending Receivables</div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setReportCategory('summary_matrix')}
-                className={`p-2.5 rounded-xl text-left font-black transition border cursor-pointer ${
-                  reportCategory === 'summary_matrix'
-                    ? 'bg-blue-600 text-white border-blue-500 shadow-md ring-2 ring-blue-500/30'
-                    : 'bg-slate-950/80 text-slate-300 border-slate-800 hover:bg-slate-800 hover:border-slate-700'
-                }`}
-              >
-                <div className="text-[9px] opacity-75">Matrix</div>
-                <div className="font-extrabold truncate">Billed vs Collected</div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setReportCategory('barangay_performance')}
-                className={`p-2.5 rounded-xl text-left font-black transition border cursor-pointer ${
-                  reportCategory === 'barangay_performance'
-                    ? 'bg-blue-600 text-white border-blue-500 shadow-md ring-2 ring-blue-500/30'
-                    : 'bg-slate-950/80 text-slate-300 border-slate-800 hover:bg-slate-800 hover:border-slate-700'
-                }`}
-              >
-                <div className="text-[9px] opacity-75">Zones</div>
-                <div className="font-extrabold truncate">Barangay Audit</div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setReportCategory('arrears_ledger')}
-                className={`p-2.5 rounded-xl text-left font-black transition border cursor-pointer ${
-                  reportCategory === 'arrears_ledger'
-                    ? 'bg-blue-600 text-white border-blue-500 shadow-md ring-2 ring-blue-500/30'
-                    : 'bg-slate-950/80 text-slate-300 border-slate-800 hover:bg-slate-800 hover:border-slate-700'
-                }`}
-              >
-                <div className="text-[9px] opacity-75">Delinquency</div>
-                <div className="font-extrabold truncate">Aged Arrears</div>
-              </button>
-            </div>
+            )}
           </div>
         </div>
       </div>
@@ -4168,7 +4081,7 @@ export const OfficialReportsGenerator: React.FC<OfficialReportsGeneratorProps> =
                 ))}
 
                 {/* 4. OFFICIAL DISTRICT CERTIFICATION & SIGNATURES */}
-                <div className={`print-avoid-break grid grid-cols-3 gap-8 pt-6 border-t-2 text-xs ${
+                <div className={`print-avoid-break grid grid-cols-1 sm:grid-cols-3 print:grid-cols-3 gap-6 sm:gap-8 pt-6 border-t-2 text-xs ${
                   previewTheme === 'dark' ? 'border-slate-700' : 'border-slate-900'
                 }`}>
                   <div className="space-y-4">

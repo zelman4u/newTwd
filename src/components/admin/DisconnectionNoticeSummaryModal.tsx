@@ -378,7 +378,7 @@ export const DisconnectionNoticeSummaryModal: React.FC<DisconnectionNoticeSummar
               </div>
 
               {/* Signatures for Official Report */}
-              <div className="print-avoid-break pt-8 grid grid-cols-3 gap-6 text-center text-xs print:grid">
+              <div className="print-avoid-break pt-8 grid grid-cols-1 sm:grid-cols-3 print:grid-cols-3 gap-6 text-center text-xs print:grid">
                 <div className="space-y-8">
                   <p className="text-[11px] text-slate-400 print:text-slate-600">Prepared by:</p>
                   <div className="border-t border-slate-700 print:border-black pt-1.5">

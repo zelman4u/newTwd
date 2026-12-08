@@ -86,7 +86,7 @@ import {
   compareUsersCanonical,
   ensureMeterSerialNumber,
 } from './utils/canonicalSort';
-import { computeOdometerConsumption } from './utils/odometer';
+import { computeOdometerConsumption, resolveReadingOdometer } from './utils/odometer';
 
 
 // Purge all legacy storage keys containing old mock data
@@ -356,7 +356,7 @@ const INITIAL_CONSUMERS: Consumer[] = [
     consumerType: 'Residential',
     meterSize: '1/2"',
     householdInfo: '4 members',
-    outstandingBalance: 180.50,
+    outstandingBalance: 0.00,
     rfidTag: 'RFID-160408221',
     sequenceNo: 201,
   },
@@ -378,7 +378,7 @@ const INITIAL_CONSUMERS: Consumer[] = [
     businessName: 'Magpale Trading',
     businessType: 'General Merchandise',
     meterSize: '3/4"',
-    outstandingBalance: 420.00,
+    outstandingBalance: 0.00,
     rfidTag: 'RFID-160409934',
     sequenceNo: 202,
   },
@@ -442,7 +442,7 @@ const INITIAL_CONSUMERS: Consumer[] = [
     consumerType: 'Residential',
     meterSize: '1/2"',
     householdInfo: '3 members',
-    outstandingBalance: 145.25,
+    outstandingBalance: 0.00,
     rfidTag: 'RFID-180601345',
     sequenceNo: 401,
   },
@@ -485,7 +485,7 @@ const INITIAL_CONSUMERS: Consumer[] = [
     consumerType: 'Residential',
     meterSize: '1/2"',
     householdInfo: '4 members',
-    outstandingBalance: 210.00,
+    outstandingBalance: 0.00,
     rfidTag: 'RFID-190701567',
     sequenceNo: 501,
   },
@@ -528,7 +528,7 @@ const INITIAL_CONSUMERS: Consumer[] = [
     businessName: 'Daganato Metalworks & Hardware',
     businessType: 'Industrial / Commercial',
     meterSize: '1"',
-    outstandingBalance: 580.00,
+    outstandingBalance: 0.00,
     rfidTag: 'RFID-180602345',
     sequenceNo: 601,
   },
@@ -591,7 +591,7 @@ const INITIAL_CONSUMERS: Consumer[] = [
     consumerType: 'Residential',
     meterSize: '1/2"',
     householdInfo: '2 members',
-    outstandingBalance: 120.00,
+    outstandingBalance: 0.00,
     rfidTag: 'RFID-200802233',
     sequenceNo: 702,
   },
@@ -612,7 +612,7 @@ const INITIAL_CONSUMERS: Consumer[] = [
     consumerType: 'Residential',
     meterSize: '1/2"',
     householdInfo: '6 members',
-    outstandingBalance: 245.00,
+    outstandingBalance: 0.00,
     rfidTag: 'RFID-210901344',
     sequenceNo: 801,
   },
@@ -676,7 +676,7 @@ const INITIAL_CONSUMERS: Consumer[] = [
     consumerType: 'Residential',
     meterSize: '1/2"',
     householdInfo: '3 members',
-    outstandingBalance: 165.75,
+    outstandingBalance: 0.00,
     rfidTag: 'RFID-221002677',
     sequenceNo: 902,
   }
@@ -1584,15 +1584,22 @@ function getStored<T>(key: string, initial: T): T {
             cons = cons.map((c) => {
               if (!isRealIssuedAccountNumber(c.accountNumber)) return c;
               const cAccUpper = c.accountNumber.trim().toUpperCase();
+              const cMeterRaw = String(c.meterNumber || '').trim().toUpperCase();
+              const cMeterUpper =
+                cMeterRaw && !cMeterRaw.startsWith('PENDING') && cMeterRaw !== 'UNASSIGNED'
+                  ? cMeterRaw
+                  : '';
               const hasIssuedBills = allReads.some(
                 (r) =>
                   r &&
                   r.status !== 'cancelled' &&
-                  String(r.accountNumber || '').trim().toUpperCase() === cAccUpper &&
+                  (String(r.accountNumber || '').trim().toUpperCase() === cAccUpper ||
+                    (cMeterUpper && String(r.meterNumber || '').trim().toUpperCase() === cMeterUpper)) &&
                   isOfficialBillIssued(r)
               );
-              if (!hasIssuedBills) return c;
-              const exactBal = computeAccountOutstandingBalance(allReads, c.accountNumber, c.consumerType);
+              const exactBal = hasIssuedBills
+                ? computeAccountOutstandingBalance(allReads, c.accountNumber, c.consumerType, c.meterNumber)
+                : 0;
               if (Math.abs((c.outstandingBalance || 0) - exactBal) > 0.009) {
                 changed = true;
                 return { ...c, outstandingBalance: exactBal };
@@ -2302,11 +2309,7 @@ export const mockDb = {
   saveReadings: (readings: MeterReading[], options?: { skipBackendSync?: boolean }): void => {
     const normalized = sanitizeMultiBillDuplicateArrears(
       readings.map(r => {
-        const odo = computeOdometerConsumption(
-          r.previousReading,
-          r.currentReading ?? r.presentReading,
-          r.consumption
-        );
+        const odo = resolveReadingOdometer(r);
         return normalizeReadingToOfficialBaseline({
           ...r,
           previousReading: odo.previousReading,
@@ -2341,11 +2344,7 @@ export const mockDb = {
     incoming.forEach(ir => {
       if (!ir?.id || deletedReads.has(String(ir.id).trim())) return;
       const rawAny = ir as any;
-      const odo = computeOdometerConsumption(
-        ir.previousReading,
-        ir.currentReading ?? ir.presentReading,
-        ir.consumption
-      );
+      const odo = resolveReadingOdometer(ir);
       const hasAlert = Boolean(
         ir.isAnomaly ||
           odo.consumption >= 20 ||

@@ -741,7 +741,7 @@ export const UploadReceiptModal: React.FC<UploadReceiptModalProps> = ({
               })}
             </select>
 
-            <div className="grid grid-cols-3 gap-3 pt-2 text-center text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-3 pt-2 text-center text-xs">
               <div className="bg-slate-900 p-2.5 rounded-xl border border-slate-800">
                 <span className="text-[10px] text-slate-400 font-semibold block">Selected Cycle Bill</span>
                 <span className="font-mono tabular-nums font-black text-white text-sm mt-0.5 block">

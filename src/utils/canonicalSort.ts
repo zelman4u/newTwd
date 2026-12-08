@@ -41,9 +41,39 @@ function isPendingAccountIdentifier(acc?: string, status?: string): boolean {
   );
 }
 
+function parseBillingPeriodSortOrdinal(reading?: Partial<MeterReading> | null): number {
+  if (!reading) return 0;
+  const rawPeriod = String(reading.billingPeriod || '').trim();
+  if (rawPeriod) {
+    const ymMatch = /^(\d{4})-(\d{1,2})$/.exec(rawPeriod);
+    if (ymMatch) {
+      return Number(ymMatch[1]) * 100 + Number(ymMatch[2]);
+    }
+    const parsedPeriod = Date.parse(`${rawPeriod} 1`);
+    if (!Number.isNaN(parsedPeriod)) {
+      const d = new Date(parsedPeriod);
+      return d.getFullYear() * 100 + (d.getMonth() + 1);
+    }
+  }
+  const dueMs = safeTime(reading.dueDate);
+  if (dueMs > 0) {
+    const d = new Date(dueMs);
+    return d.getFullYear() * 100 + (d.getMonth() + 1);
+  }
+  const readMs = safeTime(reading.readingDate || reading.billingIssuedAt || reading.submittedAt);
+  if (readMs > 0) {
+    const d = new Date(readMs);
+    d.setDate(d.getDate() + 15);
+    return d.getFullYear() * 100 + (d.getMonth() + 1);
+  }
+  return 0;
+}
+
 export function compareReadingsCanonical(a: Partial<MeterReading>, b: Partial<MeterReading>): number {
   return (
+    parseBillingPeriodSortOrdinal(b) - parseBillingPeriodSortOrdinal(a) ||
     safeTime(b?.readingDate) - safeTime(a?.readingDate) ||
+    safeTime(b?.dueDate) - safeTime(a?.dueDate) ||
     safeTime(b?.billingIssuedAt || b?.submittedAt) - safeTime(a?.billingIssuedAt || a?.submittedAt) ||
     normalizeOdometerReading(b?.currentReading ?? b?.presentReading ?? 0) -
       normalizeOdometerReading(a?.currentReading ?? a?.presentReading ?? 0) ||

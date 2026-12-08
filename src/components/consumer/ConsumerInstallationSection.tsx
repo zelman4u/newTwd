@@ -2,19 +2,15 @@ import React, { useState, useMemo } from 'react';
 import {
   Calendar,
   CheckCircle2,
-  Clock,
-  FileText,
-  Gauge,
   MapPin,
   Phone,
   Send,
-  ShieldCheck,
   User as UserIcon,
   Wrench,
   XCircle,
   AlertCircle,
   History,
-  X,
+  ChevronRight,
 } from 'lucide-react';
 import { Consumer, User, WaterMeterInstallationRequest } from '../../types';
 import { mockDb } from '../../mockDb';
@@ -191,49 +187,38 @@ export const ConsumerInstallationSection: React.FC<ConsumerInstallationSectionPr
     if (
       latestRequest.status === 'Scheduled' ||
       latestRequest.confirmedInstallationDate
-    )
+    ) {
       return 2;
+    }
     return 1;
   }, [latestRequest]);
 
-  const getStatusBadgeClasses = (status: string) => {
+  const getStatusTextClass = (status: string) => {
     switch (status) {
       case 'Installed':
-        return 'bg-emerald-950/80 text-emerald-300 border-emerald-700/60 shadow-sm';
+        return 'text-emerald-400';
       case 'Scheduled':
-        return 'bg-blue-950/80 text-blue-300 border-blue-700/60 shadow-sm';
+        return 'text-sky-400';
       case 'Pending Review':
-        return 'bg-amber-950/80 text-amber-300 border-amber-700/60 shadow-sm';
+        return 'text-amber-400';
       case 'Cancelled':
-        return 'bg-rose-950/80 text-rose-300 border-rose-700/60 shadow-sm';
+        return 'text-rose-400';
       default:
-        return 'bg-slate-800 text-slate-300 border-slate-700';
+        return 'text-slate-300';
     }
   };
 
-  const getValidationBadge = (req: WaterMeterInstallationRequest) => {
+  const getValidationSummary = (req: WaterMeterInstallationRequest) => {
     if (req.accountValidationStatus === 'validated') {
-      return {
-        label: 'Validated · Account Active',
-        classes: 'bg-emerald-950/80 text-emerald-300 border-emerald-700/60 shadow-sm',
-      };
+      return { label: 'Validated & Active', tone: 'text-emerald-400' };
     }
     if (req.status === 'Installed' || req.accountValidationStatus === 'awaiting_validation') {
-      return {
-        label: 'Awaiting Administrative Validation',
-        classes: 'bg-amber-950/80 text-amber-300 border-amber-700/60 shadow-sm',
-      };
+      return { label: 'Awaiting District Validation', tone: 'text-amber-400' };
     }
     if (req.status === 'Cancelled') {
-      return {
-        label: 'Request Cancelled',
-        classes: 'bg-rose-950/80 text-rose-300 border-rose-700/60 shadow-sm',
-      };
+      return { label: 'Request Cancelled', tone: 'text-rose-400' };
     }
-    return {
-      label: 'Pending Physical Meter Installation',
-      classes: 'bg-slate-800 text-slate-300 border-slate-700',
-    };
+    return { label: 'Pending Meter Installation', tone: 'text-slate-400' };
   };
 
   const issuedAcc =
@@ -247,457 +232,422 @@ export const ConsumerInstallationSection: React.FC<ConsumerInstallationSectionPr
       ? consumerRecord.meterNumber
       : '');
 
+  const applicationRef = latestRequest?.applicationNumber || consumerRecord?.applicationNumber;
+
+  const progressSteps = latestRequest
+    ? [
+        {
+          step: 1,
+          title: 'Request Received',
+          desc: formatInstallationDateDisplay(latestRequest.submissionDate),
+        },
+        {
+          step: 2,
+          title: 'Schedule Confirmed',
+          desc: latestRequest.confirmedInstallationDate
+            ? formatInstallationDateDisplay(latestRequest.confirmedInstallationDate)
+            : 'Pending review',
+        },
+        {
+          step: 3,
+          title: 'Meter Installed',
+          desc: latestRequest.completionDate
+            ? formatInstallationDateDisplay(latestRequest.completionDate)
+            : 'Awaiting field crew',
+        },
+        {
+          step: 4,
+          title: 'Account Activated',
+          desc:
+            latestRequest.accountValidationStatus === 'validated'
+              ? 'ID & tag issued'
+              : 'Admin verification',
+        },
+      ]
+    : [];
+
   return (
-    <div className="space-y-6" id="consumer-meter-installation-section">
+    <div className="space-y-5" id="consumer-meter-installation-section">
+      {/* Clean Section Header */}
       {!compactHeader && (
-        <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 sm:p-7 shadow-xl flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-          <div className="flex items-start gap-4">
-            <div className="h-12 w-12 rounded-2xl bg-blue-500/15 border border-blue-500/30 flex items-center justify-center text-blue-400 shrink-0 shadow-inner">
-              <Wrench className="h-6 w-6" />
+        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+          <div className="flex items-start gap-3.5 min-w-0">
+            <div className="h-10 w-10 rounded-xl bg-sky-500/10 border border-sky-500/25 flex items-center justify-center text-sky-400 shrink-0 mt-0.5">
+              <Wrench className="h-5 w-5" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h2 className="text-lg sm:text-xl font-black text-white tracking-tight">
-                  Water Meter Installation & Activation Tracker
-                </h2>
-                <span className="px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider bg-blue-500/20 text-blue-300 border border-blue-500/30">
-                  Field Operations
-                </span>
-              </div>
-              <p className="text-xs text-slate-400 mt-1 max-w-2xl leading-relaxed">
-                Schedule your physical water meter installation, track field inspection progress, and receive your official Account Number and Meter Tag Number upon administrative validation.
+            <div className="min-w-0">
+              <h2 className="text-lg font-bold text-white tracking-tight">
+                Water Meter Installation
+              </h2>
+              <p className="text-sm text-slate-400 mt-0.5 leading-relaxed">
+                Schedule your meter installation and follow each step through account activation.
               </p>
             </div>
           </div>
-          {(latestRequest?.applicationNumber || consumerRecord?.applicationNumber) && (
-            <div className="px-4 py-2.5 rounded-2xl bg-slate-950/80 border border-slate-800 text-right shrink-0 shadow-sm">
-              <span className="block text-[9px] font-bold uppercase tracking-wider text-slate-400">
-                Application Number
-              </span>
-              <span className="font-mono tabular-nums text-sm font-black text-blue-400">
-                {latestRequest?.applicationNumber || consumerRecord?.applicationNumber}
+
+          {applicationRef && (
+            <div className="sm:text-right shrink-0">
+              <span className="block text-xs text-slate-500">Application No.</span>
+              <span className="font-mono tabular-nums text-sm font-semibold text-sky-400">
+                {applicationRef}
               </span>
             </div>
           )}
         </div>
       )}
 
-      {/* Immediate Post-Submission Confirmation Banner */}
+      {/* Post-Submission Confirmation Banner */}
       {justSubmittedReq && (
-        <div className="rounded-2xl bg-emerald-950/50 border border-emerald-800/80 p-5 flex items-start gap-3.5 shadow-lg">
+        <div className="rounded-2xl bg-emerald-500/10 border border-emerald-500/30 p-4 sm:p-5 flex items-start gap-3">
           <CheckCircle2 className="h-5 w-5 text-emerald-400 shrink-0 mt-0.5" />
-          <div className="text-xs text-emerald-100 space-y-1">
-            <p className="font-black text-sm text-emerald-300">
-              Water Meter Installation Request Successfully Received
+          <div className="text-sm text-emerald-100 space-y-1">
+            <p className="font-semibold text-emerald-300">
+              Installation request received
             </p>
             <p className="text-emerald-200/90 leading-relaxed">
-              Your installation request under Application Number{' '}
-              <span className="font-mono tabular-nums font-bold text-white">{justSubmittedReq.applicationNumber}</span>{' '}
-              for preferred date{' '}
-              <span className="font-mono tabular-nums font-bold text-white">
-                {formatInstallationDateDisplay(justSubmittedReq.preferredInstallationDate)}
+              Application{' '}
+              <span className="font-mono tabular-nums font-medium text-white">
+                {justSubmittedReq.applicationNumber}
               </span>{' '}
-              has been recorded in the Tagoloan Water District field registry. You will receive real-time notifications as our crew validates your schedule and completes meter commissioning.
+              is logged for preferred date{' '}
+              <span className="font-mono tabular-nums font-medium text-white">
+                {formatInstallationDateDisplay(justSubmittedReq.preferredInstallationDate)}
+              </span>
+              . You will be notified as soon as district staff confirm your schedule.
             </p>
           </div>
         </div>
       )}
 
-      {/* Recommendation & Modal Trigger Card when Consumer has NOT scheduled yet (or previous request was Cancelled) */}
+      {/* Clean Schedule Action Banner (when unscheduled or cancelled) */}
       {submissionCheck.allowed && (
-        <div className="bg-slate-900 rounded-3xl border border-slate-800 shadow-xl overflow-hidden">
-          <div className="p-6 bg-gradient-to-r from-amber-950/30 via-slate-900 to-blue-950/30 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-5">
-            <div className="flex items-start gap-3.5">
-              <div className="h-11 w-11 rounded-2xl bg-amber-500/15 border border-amber-500/30 text-amber-400 flex items-center justify-center shrink-0">
-                <Calendar className="h-5 w-5" />
-              </div>
-              <div>
-                <div className="flex items-center gap-2 flex-wrap">
-                  <h3 className="text-sm sm:text-base font-black text-white">
-                    {latestRequest?.status === 'Cancelled'
-                      ? 'Submit a New Water Meter Installation Request'
-                      : 'Schedule Your Physical Water Meter Installation'}
-                  </h3>
-                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase bg-amber-500/20 text-amber-300 border border-amber-500/30 whitespace-nowrap">
-                    {latestRequest?.status === 'Cancelled'
-                      ? 'Previous Request Cancelled'
-                      : 'Installation Not Scheduled'}
-                  </span>
-                </div>
-                <p className="text-xs text-slate-400 mt-1 leading-relaxed max-w-2xl">
-                  Submit your preferred installation schedule to our field technical division. Once physical meter installation is complete and inspected, your official{' '}
-                  <strong className="text-slate-200">Account Number</strong> and <strong className="text-slate-200">Meter Tag Number</strong> will be activated.
-                </p>
-              </div>
+        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+          <div className="flex items-start gap-3.5 min-w-0">
+            <div className="h-10 w-10 rounded-xl bg-amber-500/10 border border-amber-500/25 text-amber-400 flex items-center justify-center shrink-0 mt-0.5">
+              <Calendar className="h-5 w-5" />
             </div>
-
-            <button
-              type="button"
-              onClick={() => {
-                setFormError(null);
-                setIsScheduleModalOpen(true);
-              }}
-              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-black uppercase tracking-wider shadow-md shadow-blue-600/30 transition cursor-pointer whitespace-nowrap shrink-0"
-              id="schedule-installation-trigger-btn"
-            >
-              <Calendar className="h-4 w-4 shrink-0" />
-              <span>Schedule Installation</span>
-            </button>
+            <div className="min-w-0">
+              <p
+                className={`text-xs font-medium ${
+                  latestRequest?.status === 'Cancelled' ? 'text-rose-400' : 'text-amber-400'
+                }`}
+              >
+                {latestRequest?.status === 'Cancelled'
+                  ? 'Previous request cancelled'
+                  : 'Installation not yet scheduled'}
+              </p>
+              <h3 className="text-base font-semibold text-white mt-0.5">
+                {latestRequest?.status === 'Cancelled'
+                  ? 'Pick a new installation date'
+                  : 'Schedule your water meter installation'}
+              </h3>
+              <p className="text-sm text-slate-400 mt-1 leading-relaxed max-w-2xl">
+                Choose your preferred date so our field team can inspect your location and install your water meter.
+              </p>
+            </div>
           </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              setFormError(null);
+              setIsScheduleModalOpen(true);
+            }}
+            className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-sm font-semibold transition cursor-pointer whitespace-nowrap shrink-0"
+            id="schedule-installation-trigger-btn"
+          >
+            <Calendar className="h-4 w-4 shrink-0" />
+            <span>Schedule Installation</span>
+          </button>
         </div>
       )}
 
-      {/* Installation Request Tracking & Details Card */}
+      {/* Main Single-Elevation Installation Tracker */}
       {latestRequest && (
-        <div className="bg-slate-900 rounded-3xl border border-slate-800 shadow-xl overflow-hidden">
-          <div className="p-6 border-b border-slate-800 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div className="bg-slate-900 border border-slate-800 rounded-2xl divide-y divide-slate-800">
+          {/* Tracker Header */}
+          <div className="p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
             <div>
-              <div className="flex items-center gap-2.5 flex-wrap">
-                <h3 className="text-base font-black text-white">
-                  Installation Schedule & Activation Tracker
-                </h3>
-                <span
-                  className={`inline-flex items-center px-3 py-1 rounded-full text-[11px] font-bold border whitespace-nowrap ${getStatusBadgeClasses(
-                    latestRequest.status
-                  )}`}
-                >
-                  {latestRequest.status}
-                </span>
-              </div>
-              <p className="text-xs text-slate-400 mt-1">
-                Real-time field installation progress and validation log for Application{' '}
-                <span className="font-mono tabular-nums font-bold text-blue-400">
+              <h3 className="text-base font-semibold text-white">
+                Installation Progress
+              </h3>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Application{' '}
+                <span className="font-mono tabular-nums text-slate-200">
                   {latestRequest.applicationNumber}
                 </span>
-                .
               </p>
             </div>
 
             {(() => {
-              const vBadge = getValidationBadge(latestRequest);
+              const validation = getValidationSummary(latestRequest);
               return (
-                <span
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-bold border whitespace-nowrap shrink-0 ${vBadge.classes}`}
-                >
-                  <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
-                  <span>{vBadge.label}</span>
-                </span>
+                <div className="flex items-center gap-2 text-xs sm:text-sm font-medium flex-wrap">
+                  <span className={getStatusTextClass(latestRequest.status)}>
+                    {latestRequest.status}
+                  </span>
+                  <span className="text-slate-600">·</span>
+                  <span className={validation.tone}>{validation.label}</span>
+                </div>
               );
             })()}
           </div>
 
-          <div className="p-6 space-y-6">
-            {/* 4-Stage Progress Bar */}
+          {/* 4-Step Progress Rail (or Cancelled Notice) */}
+          <div className="p-5 sm:p-6">
             {latestRequest.status !== 'Cancelled' ? (
-              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-                {[
-                  {
-                    step: 1,
-                    title: '1. Request Received',
-                    desc: formatInstallationDateDisplay(latestRequest.submissionDate),
-                  },
-                  {
-                    step: 2,
-                    title: '2. Schedule Confirmed',
-                    desc: latestRequest.confirmedInstallationDate
-                      ? formatInstallationDateDisplay(latestRequest.confirmedInstallationDate)
-                      : 'Pending District Review',
-                  },
-                  {
-                    step: 3,
-                    title: '3. Meter Installed',
-                    desc: latestRequest.completionDate
-                      ? formatInstallationDateDisplay(latestRequest.completionDate)
-                      : 'Awaiting Field Crew',
-                  },
-                  {
-                    step: 4,
-                    title: '4. Account Activated',
-                    desc:
-                      latestRequest.accountValidationStatus === 'validated'
-                        ? 'Account & Tag Issued'
-                        : 'Admin Verification',
-                  },
-                ].map((item) => {
+              <ol className="grid grid-cols-1 sm:grid-cols-4 gap-4 sm:gap-3">
+                {progressSteps.map((item) => {
                   const isCompleted = activeStepIndex >= item.step;
                   const isCurrent = activeStepIndex === item.step;
                   return (
-                    <div
-                      key={item.step}
-                      className={`p-3.5 rounded-2xl border transition ${
-                        isCompleted
-                          ? 'bg-blue-950/40 border-blue-700/60 shadow-sm'
-                          : 'bg-slate-950/50 border-slate-800'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span
-                          className={`text-xs font-black ${
-                            isCompleted ? 'text-blue-300' : 'text-slate-400'
+                    <li key={item.step} className="flex sm:flex-col items-start gap-3 sm:gap-2">
+                      <div className="flex items-center sm:w-full gap-2">
+                        <div
+                          className={`h-7 w-7 rounded-full flex items-center justify-center text-xs font-mono tabular-nums font-semibold shrink-0 border ${
+                            isCompleted
+                              ? item.step === 4
+                                ? 'bg-emerald-500/15 border-emerald-500/60 text-emerald-300'
+                                : 'bg-sky-500/15 border-sky-500/60 text-sky-300'
+                              : 'bg-slate-950 border-slate-700 text-slate-500'
+                          }`}
+                        >
+                          {isCompleted ? (
+                            <CheckCircle2 className="h-4 w-4" />
+                          ) : (
+                            item.step
+                          )}
+                        </div>
+                        {item.step < 4 && (
+                          <div
+                            className={`hidden sm:block h-px flex-1 ${
+                              activeStepIndex > item.step ? 'bg-sky-500/60' : 'bg-slate-800'
+                            }`}
+                          />
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <p
+                          className={`text-sm font-medium ${
+                            isCurrent
+                              ? 'text-white'
+                              : isCompleted
+                                ? 'text-slate-200'
+                                : 'text-slate-500'
                           }`}
                         >
                           {item.title}
-                        </span>
-                        {isCompleted ? (
-                          <CheckCircle2
-                            className={`h-4 w-4 shrink-0 ${
-                              item.step === 4 ? 'text-emerald-400' : 'text-blue-400'
-                            }`}
-                          />
-                        ) : (
-                          <Clock className="h-3.5 w-3.5 text-slate-500 shrink-0" />
-                        )}
+                        </p>
+                        <p className="text-xs font-mono tabular-nums text-slate-400 mt-0.5">
+                          {item.desc}
+                        </p>
                       </div>
-                      <p
-                        className={`text-[11px] font-mono tabular-nums mt-1.5 ${
-                          isCurrent ? 'font-bold text-white' : 'text-slate-400'
-                        }`}
-                      >
-                        {item.desc}
-                      </p>
-                    </div>
+                    </li>
                   );
                 })}
-              </div>
+              </ol>
             ) : (
-              <div className="rounded-2xl bg-rose-950/40 border border-rose-800/70 p-4 flex items-start gap-3 text-xs text-rose-200">
+              <div className="rounded-xl bg-rose-500/10 border border-rose-500/30 p-4 flex items-start gap-3 text-sm text-rose-200">
                 <XCircle className="h-5 w-5 text-rose-400 shrink-0 mt-0.5" />
                 <div>
-                  <p className="font-bold text-sm text-rose-300">This installation request was marked as Cancelled.</p>
+                  <p className="font-semibold text-rose-200">
+                    This installation request was cancelled.
+                  </p>
                   {latestRequest.adminRemarks && (
-                    <p className="mt-1">Reason / Remarks: {latestRequest.adminRemarks}</p>
+                    <p className="text-rose-200/90 mt-1">Remarks: {latestRequest.adminRemarks}</p>
                   )}
-                  <p className="mt-1.5 text-[11px] text-rose-300/80">
-                    You may submit a new preferred installation schedule using the button above.
+                  <p className="text-xs text-rose-300/80 mt-1">
+                    Use the Schedule Installation button above to submit a new preferred date.
                   </p>
                 </div>
               </div>
             )}
 
-            {/* Clear Status Notice When Physical Meter Is Installed & Waiting for Account Validation */}
-            {latestRequest.status === 'Installed' && latestRequest.accountValidationStatus !== 'validated' && (
-              <div className="rounded-2xl bg-emerald-950/40 border border-emerald-800/80 p-5 flex items-start gap-3.5 text-xs text-emerald-200">
-                <CheckCircle2 className="h-5 w-5 text-emerald-400 shrink-0 mt-0.5" />
-                <div className="space-y-1">
-                  <p className="font-black text-sm text-emerald-300">
-                    Water Meter Installed — Waiting for Account Validation
-                  </p>
-                  <p className="leading-relaxed text-emerald-200/90">
-                    Physical water meter installation at your premises has been completed by the Tagoloan Water District field team. Please wait while administration completes the final inspection to issue your official{' '}
-                    <strong className="text-white">Account Number</strong> and <strong className="text-white">Meter Tag Number</strong>.
-                  </p>
-                </div>
-              </div>
-            )}
-
-            {/* Required 8 Tracking Details Grid */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-              <div className="p-3.5 rounded-2xl bg-slate-950/70 border border-slate-800/80">
-                <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                  Application Number
-                </span>
-                <span className="font-mono tabular-nums text-xs font-black text-white mt-1 block">
-                  {latestRequest.applicationNumber}
-                </span>
-              </div>
-
-              <div className="p-3.5 rounded-2xl bg-slate-950/70 border border-slate-800/80">
-                <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                  Installation Request Date
-                </span>
-                <span className="font-mono tabular-nums text-xs font-semibold text-slate-200 mt-1 block">
-                  {formatInstallationDateDisplay(latestRequest.submissionDate)}
-                </span>
-              </div>
-
-              <div className="p-3.5 rounded-2xl bg-slate-950/70 border border-slate-800/80">
-                <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                  Preferred Installation Date
-                </span>
-                <span className="font-mono tabular-nums text-xs font-semibold text-slate-200 mt-1 block">
-                  {formatInstallationDateDisplay(latestRequest.preferredInstallationDate)}
-                </span>
-              </div>
-
-              <div className="p-3.5 rounded-2xl bg-slate-950/70 border border-slate-800/80">
-                <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                  Confirmed Installation Date
-                </span>
-                <span className="font-mono tabular-nums text-xs font-bold text-blue-400 mt-1 block">
-                  {latestRequest.confirmedInstallationDate
-                    ? formatInstallationDateDisplay(latestRequest.confirmedInstallationDate)
-                    : 'Awaiting Confirmation'}
-                </span>
-              </div>
-
-              <div className="p-3.5 rounded-2xl bg-slate-950/70 border border-slate-800/80">
-                <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                  Current Installation Status
-                </span>
-                <span className="text-xs font-black text-white mt-1 block">
-                  {latestRequest.status}
-                </span>
-              </div>
-
-              <div className="p-3.5 rounded-2xl bg-slate-950/70 border border-slate-800/80">
-                <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                  Installation Completion Date
-                </span>
-                <span className="font-mono tabular-nums text-xs font-semibold text-slate-200 mt-1 block">
-                  {latestRequest.completionDate
-                    ? formatInstallationDateDisplay(latestRequest.completionDate)
-                    : 'Pending Completion'}
-                </span>
-              </div>
-
-              <div className="p-3.5 rounded-2xl bg-slate-950/70 border border-slate-800/80 sm:col-span-2">
-                <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                  Account Validation Status
-                </span>
-                <span className="text-xs font-bold text-white mt-1 block">
-                  {latestRequest.accountValidationStatus === 'validated'
-                    ? 'Verified & Validated — Official Account & Meter Tag Issued'
-                    : latestRequest.status === 'Installed'
-                      ? 'Physical Meter Installed — Awaiting Administrative Account Validation'
-                      : 'Pending Physical Water Meter Installation'}
-                </span>
-              </div>
-            </div>
-
-            {/* Administrator & Applicant Remarks */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              <div className="p-4 rounded-2xl bg-blue-950/30 border border-blue-800/50">
-                <span className="text-[10px] font-black uppercase tracking-wider text-blue-300 flex items-center gap-1.5">
-                  <FileText className="h-3.5 w-3.5 shrink-0" />
-                  <span>Administrator Remarks / Instructions</span>
-                </span>
-                <p className="text-xs text-slate-200 mt-1.5 leading-relaxed">
-                  {latestRequest.adminRemarks || 'No additional remarks from Tagoloan Water District yet.'}
-                </p>
-              </div>
-
-              <div className="p-4 rounded-2xl bg-slate-950/70 border border-slate-800/80">
-                <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-                  <MapPin className="h-3.5 w-3.5 shrink-0" />
-                  <span>Service Location & Consumer Instructions</span>
-                </span>
-                <p className="text-xs font-semibold text-slate-200 mt-1.5">
-                  {latestRequest.address}
-                </p>
-                {latestRequest.consumerRemarks && (
-                  <p className="text-[11px] text-slate-400 mt-1">
-                    Note: {latestRequest.consumerRemarks}
-                  </p>
-                )}
-              </div>
-            </div>
-
-            {/* Official Account Number & Meter Tag Number Issuance Card */}
-            {latestRequest.accountValidationStatus === 'validated' && issuedAcc && issuedTag ? (
-              <div className="rounded-2xl bg-emerald-950/40 border border-emerald-800/80 p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-                <div className="flex items-start gap-3.5">
-                  <div className="h-11 w-11 rounded-2xl bg-emerald-600 text-white flex items-center justify-center shrink-0 shadow-lg">
-                    <Gauge className="h-5 w-5" />
-                  </div>
+            {/* Status Callouts (Installed awaiting validation OR Validated Credentials) */}
+            {latestRequest.status === 'Installed' &&
+              latestRequest.accountValidationStatus !== 'validated' && (
+                <div className="mt-5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 p-4 flex items-start gap-3 text-sm text-emerald-200">
+                  <CheckCircle2 className="h-5 w-5 text-emerald-400 shrink-0 mt-0.5" />
                   <div>
-                    <div className="flex items-center gap-2">
-                      <h4 className="text-sm font-black text-emerald-300">
-                        Water Service Account Validated & Active
-                      </h4>
-                      <span className="px-2 py-0.5 rounded text-[10px] font-black uppercase bg-emerald-600 text-white">
-                        Active
-                      </span>
-                    </div>
-                    <p className="text-xs text-emerald-200/90 mt-0.5">
-                      Your official Tagoloan Water District credentials have been verified and linked to your portal account.
+                    <p className="font-semibold text-emerald-300">
+                      Meter installed — awaiting final validation
+                    </p>
+                    <p className="text-emerald-200/90 mt-0.5 leading-relaxed">
+                      Our field crew has completed physical installation. Once district administration completes verification, your Account Number and Meter Tag Number will appear below.
+                    </p>
+                  </div>
+                </div>
+              )}
+
+            {latestRequest.accountValidationStatus === 'validated' && issuedAcc && issuedTag && (
+              <div className="mt-5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+                <div className="flex items-start gap-3">
+                  <CheckCircle2 className="h-5 w-5 text-emerald-400 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="text-sm font-semibold text-emerald-300">
+                      Account Validated & Active
+                    </p>
+                    <p className="text-xs text-emerald-200/80 mt-0.5">
+                      Your official credentials are now linked to your portal account.
                     </p>
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-3 shrink-0">
-                  <div className="px-3.5 py-2 rounded-xl bg-slate-900 border border-emerald-700/60 shadow-sm">
-                    <span className="block text-[9px] font-bold uppercase tracking-wider text-slate-400">
-                      Official Account Number
-                    </span>
-                    <span className="font-mono tabular-nums text-xs font-black text-emerald-300">
+                <div className="flex flex-wrap items-center gap-6 shrink-0">
+                  <div>
+                    <span className="block text-xs text-slate-400">Account Number</span>
+                    <span className="font-mono tabular-nums text-sm font-semibold text-emerald-300">
                       {issuedAcc}
                     </span>
                   </div>
-                  <div className="px-3.5 py-2 rounded-xl bg-slate-900 border border-blue-700/60 shadow-sm">
-                    <span className="block text-[9px] font-bold uppercase tracking-wider text-slate-400">
-                      Official Meter Tag Number
-                    </span>
-                    <span className="font-mono tabular-nums text-xs font-black text-blue-300">
+                  <div>
+                    <span className="block text-xs text-slate-400">Meter Tag Number</span>
+                    <span className="font-mono tabular-nums text-sm font-semibold text-sky-300">
                       {issuedTag}
                     </span>
                   </div>
                 </div>
               </div>
-            ) : (
-              <div className="rounded-2xl bg-slate-950/60 border border-slate-800 p-4 flex items-start gap-3 text-xs text-slate-300">
-                <Clock className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
-                <div className="leading-relaxed">
-                  <span className="font-bold text-white">
-                    Official Account Number & Meter Tag Number Issuance:
-                  </span>{' '}
-                  {latestRequest.status === 'Installed'
-                    ? 'Your physical water meter installation is marked as Installed and is now undergoing administrative verification. Your official Account Number and Meter Tag Number will appear here automatically once validated.'
-                    : 'Your official Account Number and Meter Tag Number will be issued after physical water meter installation is completed and verified by the Tagoloan Water District administrator.'}
-                </div>
-              </div>
             )}
+          </div>
 
-            {/* Installation History & Activity Log */}
-            {Array.isArray(latestRequest.history) && latestRequest.history.length > 0 && (
-              <div className="pt-4 border-t border-slate-800 space-y-3">
-                <h4 className="text-xs font-black uppercase tracking-wider text-slate-400 flex items-center gap-2">
-                  <History className="h-4 w-4 text-blue-400" />
-                  <span>Installation Activity & Schedule History</span>
+          {/* Flat Key-Value Details Grid (Zero Nested Cards) */}
+          <dl className="p-5 sm:p-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-x-6 gap-y-4">
+            <div>
+              <dt className="text-xs text-slate-400">Application Number</dt>
+              <dd className="text-sm font-mono tabular-nums font-medium text-white mt-0.5">
+                {latestRequest.applicationNumber}
+              </dd>
+            </div>
+
+            <div>
+              <dt className="text-xs text-slate-400">Request Submitted</dt>
+              <dd className="text-sm font-mono tabular-nums text-slate-200 mt-0.5">
+                {formatInstallationDateDisplay(latestRequest.submissionDate)}
+              </dd>
+            </div>
+
+            <div>
+              <dt className="text-xs text-slate-400">Preferred Date</dt>
+              <dd className="text-sm font-mono tabular-nums text-slate-200 mt-0.5">
+                {formatInstallationDateDisplay(latestRequest.preferredInstallationDate)}
+              </dd>
+            </div>
+
+            <div>
+              <dt className="text-xs text-slate-400">Confirmed Schedule</dt>
+              <dd className="text-sm font-mono tabular-nums font-medium text-sky-400 mt-0.5">
+                {latestRequest.confirmedInstallationDate
+                  ? formatInstallationDateDisplay(latestRequest.confirmedInstallationDate)
+                  : 'Awaiting confirmation'}
+              </dd>
+            </div>
+
+            <div>
+              <dt className="text-xs text-slate-400">Completion Date</dt>
+              <dd className="text-sm font-mono tabular-nums text-slate-200 mt-0.5">
+                {latestRequest.completionDate
+                  ? formatInstallationDateDisplay(latestRequest.completionDate)
+                  : 'Pending completion'}
+              </dd>
+            </div>
+
+            <div className="sm:col-span-2 lg:col-span-3">
+              <dt className="text-xs text-slate-400">Account Validation</dt>
+              <dd className="text-sm text-slate-200 mt-0.5">
+                {latestRequest.accountValidationStatus === 'validated'
+                  ? 'Verified — Official Account Number and Meter Tag issued'
+                  : latestRequest.status === 'Installed'
+                    ? 'Meter installed — awaiting district verification'
+                    : 'Issued after physical meter installation and verification'}
+              </dd>
+            </div>
+          </dl>
+
+          {/* Remarks & Service Location */}
+          <div className="p-5 sm:p-6 grid grid-cols-1 sm:grid-cols-2 gap-6">
+            <div className="space-y-1">
+              <h4 className="text-xs font-medium text-slate-400">District Remarks</h4>
+              <p className="text-sm text-slate-200 leading-relaxed">
+                {latestRequest.adminRemarks || 'No remarks from Tagoloan Water District yet.'}
+              </p>
+            </div>
+
+            <div className="space-y-1">
+              <h4 className="text-xs font-medium text-slate-400">Service Location & Notes</h4>
+              <p className="text-sm text-slate-200 leading-relaxed">{latestRequest.address}</p>
+              {latestRequest.consumerRemarks && (
+                <p className="text-xs text-slate-400 mt-1">
+                  Note: {latestRequest.consumerRemarks}
+                </p>
+              )}
+            </div>
+          </div>
+
+          {/* Clean Hairline-Divided Activity Log */}
+          {Array.isArray(latestRequest.history) && latestRequest.history.length > 0 && (
+            <div className="p-5 sm:p-6 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="text-xs font-semibold text-slate-300 flex items-center gap-2">
+                  <History className="h-4 w-4 text-sky-400" />
+                  <span>Activity History</span>
                 </h4>
-                <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
-                  {[...latestRequest.history]
-                    .sort((a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime())
-                    .map((entry) => (
-                      <div
-                        key={entry.id}
-                        onClick={() => setSelectedHistoryEntry(entry)}
-                        title="Click to inspect full activity details"
-                        className="p-3 rounded-2xl bg-slate-950/60 hover:bg-slate-800/80 border border-slate-800 hover:border-blue-500/50 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs transition cursor-pointer"
-                      >
-                        <div className="space-y-0.5">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="font-bold text-white">
-                              {entry.action || entry.status}
-                            </span>
-                            <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-800 text-slate-300 border border-slate-700">
-                              {entry.status}
-                            </span>
-                            {entry.scheduledDate && (
-                              <span className="text-[10px] font-mono tabular-nums text-blue-400 font-semibold">
-                                Schedule: {formatInstallationDateDisplay(entry.scheduledDate)}
+                <span className="text-xs text-slate-500">Click any row for details</span>
+              </div>
+
+              <div className="divide-y divide-slate-800/80 border-t border-slate-800 max-h-64 overflow-y-auto">
+                {[...latestRequest.history]
+                  .sort((a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime())
+                  .map((entry) => (
+                    <button
+                      type="button"
+                      key={entry.id}
+                      onClick={() => setSelectedHistoryEntry(entry)}
+                      className="w-full py-3 px-1 hover:bg-slate-800/40 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 text-left transition cursor-pointer"
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex items-center gap-2 flex-wrap text-sm">
+                          <span className="font-medium text-slate-100">
+                            {entry.action || entry.status}
+                          </span>
+                          <span className="text-slate-600">·</span>
+                          <span className={`text-xs font-medium ${getStatusTextClass(entry.status)}`}>
+                            {entry.status}
+                          </span>
+                          {entry.scheduledDate && (
+                            <>
+                              <span className="text-slate-600">·</span>
+                              <span className="text-xs font-mono tabular-nums text-sky-400">
+                                {formatInstallationDateDisplay(entry.scheduledDate)}
                               </span>
-                            )}
-                          </div>
-                          {entry.remarks && (
-                            <p className="text-[11px] text-slate-400 line-clamp-1">{entry.remarks}</p>
+                            </>
                           )}
                         </div>
-                        <div className="text-[10px] font-mono tabular-nums text-slate-400 shrink-0 sm:text-right">
-                          <div>{new Date(entry.timestamp).toLocaleString()}</div>
-                          <div className="font-sans text-slate-500">
+                        {entry.remarks && (
+                          <p className="text-xs text-slate-400 line-clamp-1">{entry.remarks}</p>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-2 text-xs text-slate-400 shrink-0">
+                        <div className="sm:text-right">
+                          <div className="font-mono tabular-nums">
+                            {new Date(entry.timestamp).toLocaleString()}
+                          </div>
+                          <div className="text-slate-500">
                             {entry.actorRole === 'admin' ? 'Tagoloan Water District' : entry.actorName}
                           </div>
                         </div>
+                        <ChevronRight className="h-4 w-4 text-slate-600 hidden sm:block shrink-0" />
                       </div>
-                    ))}
-                </div>
+                    </button>
+                  ))}
               </div>
-            )}
-          </div>
+            </div>
+          )}
         </div>
       )}
 
-      {/* Water Meter Installation Scheduling Modal */}
+      {/* Clean Schedule Water Meter Installation Modal */}
       <Modal
         isOpen={Boolean(isScheduleModalOpen && submissionCheck.allowed)}
         onClose={() => setIsScheduleModalOpen(false)}
@@ -718,54 +668,57 @@ export const ConsumerInstallationSection: React.FC<ConsumerInstallationSectionPr
         />
 
         <form onSubmit={handleSubmitRequest} className="flex flex-col flex-1 min-h-0 overflow-hidden text-left">
-          <ModalBody className="space-y-3.5">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <label className="block text-xs font-semibold text-slate-300">
+          <ModalBody className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="space-y-1.5">
+                <label htmlFor="sched-name" className="block text-xs font-medium text-slate-300">
                   Consumer Name <span className="text-rose-400">*</span>
                 </label>
                 <div className="relative">
-                  <UserIcon className="h-3.5 w-3.5 text-slate-500 absolute left-3 top-2.5" />
+                  <UserIcon className="h-4 w-4 text-slate-500 absolute left-3.5 top-3 pointer-events-none" />
                   <input
+                    id="sched-name"
                     type="text"
                     required
                     value={consumerName}
                     onChange={(e) => setConsumerName(e.target.value)}
-                    className="w-full rounded-xl border border-slate-700 bg-slate-950 pl-9 pr-3 py-2 text-xs font-semibold text-white focus:outline-none focus:border-blue-500"
+                    className="w-full rounded-xl border border-slate-700/80 bg-slate-950 pl-10 pr-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-sky-500 focus:ring-1 focus:ring-sky-500"
                   />
                 </div>
               </div>
 
-              <div className="space-y-1">
-                <label className="block text-xs font-semibold text-slate-300">
-                  Contact Number (11 Digits) <span className="text-rose-400">*</span>
+              <div className="space-y-1.5">
+                <label htmlFor="sched-phone" className="block text-xs font-medium text-slate-300">
+                  Mobile Number <span className="text-rose-400">*</span>
                 </label>
                 <div className="relative">
-                  <Phone className="h-3.5 w-3.5 text-slate-500 absolute left-3 top-2.5" />
+                  <Phone className="h-4 w-4 text-slate-500 absolute left-3.5 top-3 pointer-events-none" />
                   <input
+                    id="sched-phone"
                     type="tel"
                     inputMode="numeric"
                     maxLength={11}
                     required
                     value={contactNumber}
                     onChange={(e) => setContactNumber(e.target.value.replace(/\D/g, '').slice(0, 11))}
-                    placeholder="09XXXXXXXXX"
-                    className="w-full rounded-xl border border-slate-700 bg-slate-950 pl-9 pr-3 py-2 text-xs font-mono tabular-nums font-semibold text-white focus:outline-none focus:border-blue-500"
+                    placeholder="09171234567"
+                    className="w-full rounded-xl border border-slate-700/80 bg-slate-950 pl-10 pr-3.5 py-2.5 text-sm font-mono tabular-nums text-white focus:outline-none focus:border-sky-500 focus:ring-1 focus:ring-sky-500"
                   />
                 </div>
               </div>
 
-              <div className="space-y-1">
-                <label className="block text-xs font-semibold text-slate-300">
+              <div className="space-y-1.5">
+                <label htmlFor="sched-barangay" className="block text-xs font-medium text-slate-300">
                   Barangay <span className="text-rose-400">*</span>
                 </label>
                 <select
+                  id="sched-barangay"
                   required
                   value={barangay}
                   onChange={(e) => setBarangay(e.target.value)}
-                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-semibold text-white focus:outline-none focus:border-blue-500"
+                  className="w-full rounded-xl border border-slate-700/80 bg-slate-950 px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-sky-500 focus:ring-1 focus:ring-sky-500"
                 >
-                  <option value="">-- Select Barangay --</option>
+                  <option value="">Select Barangay</option>
                   {availableBarangays.map((b) => (
                     <option key={b.id} value={b.name}>
                       {b.name}
@@ -774,54 +727,57 @@ export const ConsumerInstallationSection: React.FC<ConsumerInstallationSectionPr
                 </select>
               </div>
 
-              <div className="space-y-1">
-                <label className="block text-xs font-semibold text-slate-300">
+              <div className="space-y-1.5">
+                <label htmlFor="sched-date" className="block text-xs font-medium text-slate-300">
                   Preferred Installation Date <span className="text-rose-400">*</span>
                 </label>
                 <input
+                  id="sched-date"
                   type="date"
                   required
                   min={minSelectableDate}
                   value={preferredDate}
                   onChange={(e) => setPreferredDate(e.target.value)}
-                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-mono tabular-nums font-semibold text-white focus:outline-none focus:border-blue-500"
+                  className="w-full rounded-xl border border-slate-700/80 bg-slate-950 px-3.5 py-2.5 text-sm font-mono tabular-nums text-white focus:outline-none focus:border-sky-500 focus:ring-1 focus:ring-sky-500"
                 />
               </div>
 
-              <div className="space-y-1 sm:col-span-2">
-                <label className="block text-xs font-semibold text-slate-300">
+              <div className="space-y-1.5 sm:col-span-2">
+                <label htmlFor="sched-address" className="block text-xs font-medium text-slate-300">
                   Complete Service Address <span className="text-rose-400">*</span>
                 </label>
                 <div className="relative">
-                  <MapPin className="h-3.5 w-3.5 text-slate-500 absolute left-3 top-2.5" />
+                  <MapPin className="h-4 w-4 text-slate-500 absolute left-3.5 top-3 pointer-events-none" />
                   <input
+                    id="sched-address"
                     type="text"
                     required
                     value={address}
                     onChange={(e) => setAddress(e.target.value)}
                     placeholder="Sitio / Zone / Street, Barangay, Tagoloan, Misamis Oriental"
-                    className="w-full rounded-xl border border-slate-700 bg-slate-950 pl-9 pr-3 py-2 text-xs font-medium text-white focus:outline-none focus:border-blue-500"
+                    className="w-full rounded-xl border border-slate-700/80 bg-slate-950 pl-10 pr-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-sky-500 focus:ring-1 focus:ring-sky-500"
                   />
                 </div>
               </div>
 
-              <div className="space-y-1 sm:col-span-2">
-                <label className="block text-xs font-semibold text-slate-300">
-                  Additional Remarks or Installation Instructions (Optional)
+              <div className="space-y-1.5 sm:col-span-2">
+                <label htmlFor="sched-remarks" className="block text-xs font-medium text-slate-300">
+                  Site Landmark or Instructions <span className="text-slate-500">(optional)</span>
                 </label>
                 <textarea
+                  id="sched-remarks"
                   rows={2}
                   value={consumerRemarks}
                   onChange={(e) => setConsumerRemarks(e.target.value)}
-                  placeholder="House landmark, gate instructions, preferred morning/afternoon availability..."
-                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-blue-500 resize-none"
+                  placeholder="House landmark, gate instructions, or preferred time of day..."
+                  className="w-full rounded-xl border border-slate-700/80 bg-slate-950 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-sky-500 focus:ring-1 focus:ring-sky-500 resize-none"
                 />
               </div>
             </div>
 
             {formError && (
-              <div className="rounded-xl bg-rose-950/60 border border-rose-800/80 p-3 flex items-center gap-2 text-xs text-rose-300 font-semibold">
-                <AlertCircle className="h-4 w-4 shrink-0" />
+              <div className="rounded-xl bg-rose-500/10 border border-rose-500/40 px-3.5 py-2.5 flex items-center gap-2 text-sm text-rose-300">
+                <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
                 <span>{formError}</span>
               </div>
             )}
@@ -833,7 +789,7 @@ export const ConsumerInstallationSection: React.FC<ConsumerInstallationSectionPr
             </ModalButton>
             <ModalButton type="submit" variant="primary" disabled={isSubmitting}>
               <Send className="h-3.5 w-3.5" />
-              <span>{isSubmitting ? 'Submitting...' : 'Submit Installation Request'}</span>
+              <span>{isSubmitting ? 'Submitting...' : 'Submit Request'}</span>
             </ModalButton>
           </ModalFooter>
         </form>
@@ -860,7 +816,7 @@ export const ConsumerInstallationSection: React.FC<ConsumerInstallationSectionPr
               title={selectedHistoryEntry.action || selectedHistoryEntry.status}
               onClose={() => setSelectedHistoryEntry(null)}
             />
-            <ModalBody className="text-left">
+            <ModalBody className="text-left space-y-4">
               <NoticeDetailGrid
                 items={[
                   { label: 'Status', value: selectedHistoryEntry.status },
@@ -890,9 +846,9 @@ export const ConsumerInstallationSection: React.FC<ConsumerInstallationSectionPr
               />
 
               {selectedHistoryEntry.remarks && (
-                <div className="rounded-xl bg-slate-950/75 border border-slate-800 px-3.5 py-2.5 space-y-1">
-                  <div className="text-[11px] font-medium text-slate-400">Remarks &amp; Details</div>
-                  <p className="text-[13px] text-slate-200 leading-relaxed whitespace-pre-wrap">
+                <div className="pt-3 border-t border-slate-800 space-y-1">
+                  <div className="text-xs text-slate-400">Remarks &amp; Details</div>
+                  <p className="text-sm text-slate-200 leading-relaxed whitespace-pre-wrap">
                     {selectedHistoryEntry.remarks}
                   </p>
                 </div>

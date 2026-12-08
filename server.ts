@@ -3917,19 +3917,52 @@ function formatOdometerServer(value: unknown): string {
   return String(normalizeOdometerServer(value)).padStart(5, "0");
 }
 
+function hasNumericInputServer(value: unknown): boolean {
+  if (value === undefined || value === null || value === "") return false;
+  const parsed = typeof value === "string" ? Number(value.trim()) : Number(value);
+  return Number.isFinite(parsed);
+}
+
 function computeOdometerServer(previous: unknown, current: unknown, explicitConsumption?: unknown) {
-  const prev = normalizeOdometerServer(previous);
-  const curr = normalizeOdometerServer(current);
+  const hasPrevInput = hasNumericInputServer(previous);
+  const hasCurrInput = hasNumericInputServer(current);
+  const hasExpInput = hasNumericInputServer(explicitConsumption);
+
+  const prev = hasPrevInput ? normalizeOdometerServer(previous) : 0;
+  const curr = hasCurrInput ? normalizeOdometerServer(current) : 0;
+  const expVal = hasExpInput ? Math.round(Number(explicitConsumption)) : null;
+  const validExp = expVal !== null && Number.isFinite(expVal) && expVal >= 0 ? expVal : null;
+
+  if (!hasPrevInput && !hasCurrInput) {
+    if (validExp !== null && validExp > 0) {
+      return { previousReading: 0, currentReading: validExp % SERVER_ODOMETER_MODULO, consumption: validExp, rolledOver: false };
+    }
+    return { previousReading: 0, currentReading: 0, consumption: 0, rolledOver: false };
+  }
+
+  const isUnrecordedCurrZero =
+    !hasCurrInput ||
+    (curr === 0 && prev > 0 && prev < 95000 && validExp !== null && validExp > 0 && validExp <= 50000);
+  if (isUnrecordedCurrZero) {
+    if (validExp !== null && validExp >= 0) {
+      const derivedCurr = (prev + validExp) % SERVER_ODOMETER_MODULO;
+      return { previousReading: prev, currentReading: derivedCurr, consumption: validExp, rolledOver: derivedCurr < prev };
+    }
+    return { previousReading: prev, currentReading: prev, consumption: 0, rolledOver: false };
+  }
+
+  const isMissingOrZeroPrevWithConsistentExp =
+    (!hasPrevInput && validExp !== null && validExp >= 0 && validExp <= 50000) ||
+    (prev === 0 && curr > 0 && validExp !== null && validExp > 0 && validExp < curr);
+  if (isMissingOrZeroPrevWithConsistentExp && validExp !== null) {
+    const derivedPrev = (((curr - validExp) % SERVER_ODOMETER_MODULO) + SERVER_ODOMETER_MODULO) % SERVER_ODOMETER_MODULO;
+    return { previousReading: derivedPrev, currentReading: curr, consumption: validExp, rolledOver: curr < derivedPrev };
+  }
+
   const rolledOver = curr < prev;
   const computed = rolledOver ? SERVER_ODOMETER_MODULO - prev + curr : curr - prev;
-  if (explicitConsumption !== undefined && explicitConsumption !== null && explicitConsumption !== "") {
-    const expNum = Number(explicitConsumption);
-    if (Number.isFinite(expNum) && expNum >= 0) {
-      const rounded = Math.round(expNum);
-      if ((prev + rounded) % SERVER_ODOMETER_MODULO === curr) {
-        return { previousReading: prev, currentReading: curr, consumption: rounded, rolledOver };
-      }
-    }
+  if (validExp !== null && (prev + validExp) % SERVER_ODOMETER_MODULO === curr) {
+    return { previousReading: prev, currentReading: curr, consumption: validExp, rolledOver };
   }
   return { previousReading: prev, currentReading: curr, consumption: computed, rolledOver };
 }
@@ -5827,6 +5860,9 @@ app.post("/api/billings/reconcile", (req, res) => {
     }
   }
 
+  const enforcePaymentPolicy = req.body?.enforcePaymentPolicy === true;
+  const rejectedPartialAccounts = new Set<string>();
+
   // Validate disconnection full-payment policy against pre-commit state vs post-commit balance
   if (accountsWithPaymentTransition.size > 0) {
     const allPreBills = Array.from(reconciledBillingRecords.values());
@@ -5879,19 +5915,29 @@ app.post("/api/billings/reconcile", (req, res) => {
       );
 
       if (postBalance > 0.5 || hasNewPartialAttempt) {
-        return res.status(400).json({
-          success: false,
-          code: "DISCONNECTION_PARTIAL_PAYMENT_REJECTED",
-          accountNumber: accUpper,
-          requiredFullBalance: preBalance,
-          remainingAfterAttempt: postBalance,
-          message: `Disconnection Policy Enforcement: Account #${accUpper} is under ${normConsumerStatus} status and does NOT accept partial payments. Full payment of ₱${preBalance.toFixed(2)} is required.`
-        });
+        if (enforcePaymentPolicy) {
+          return res.status(400).json({
+            success: false,
+            code: "DISCONNECTION_PARTIAL_PAYMENT_REJECTED",
+            accountNumber: accUpper,
+            requiredFullBalance: preBalance,
+            remainingAfterAttempt: postBalance,
+            message: `Disconnection Policy Enforcement: Account #${accUpper} is under ${normConsumerStatus} status and does NOT accept partial payments. Full payment of ₱${preBalance.toFixed(2)} is required.`
+          });
+        }
+        // Background/bulk reconciliation: only hold back live partial increments on already-known records,
+        // never abort the entire sync request with HTTP 400.
+        if (!isBulkSyncBatch && stagedMerges.some(s => s.accUpper === accUpper && s.prev && s.isNewPaymentOnRecord && s.merged.paymentStatus === "partial")) {
+          rejectedPartialAccounts.add(accUpper);
+        }
       }
     }
   }
 
   for (const { id, prev, merged, accUpper } of stagedMerges) {
+    if (accUpper && rejectedPartialAccounts.has(accUpper) && prev) {
+      continue;
+    }
     if (!prev || JSON.stringify(prev) !== JSON.stringify(merged)) {
       reconciledBillingRecords.set(id, merged);
       storeChanged = true;
@@ -7825,12 +7871,17 @@ app.delete("/api/announcements/:id", (req, res) => {
 });
 
 app.get("/api/tariff-config", (_req, res) => {
-  const sanitized = inMemoryTariffConfig ? sanitizeServerTariffConfig(inMemoryTariffConfig) : null;
-  if (sanitized && JSON.stringify(sanitized) !== JSON.stringify(inMemoryTariffConfig)) {
+  const sourceCfg = inMemoryTariffConfig || DEFAULT_SERVER_TARIFF_CONFIG;
+  const sanitized = sanitizeServerTariffConfig(sourceCfg);
+  if (inMemoryTariffConfig && JSON.stringify(sanitized) !== JSON.stringify(inMemoryTariffConfig)) {
     inMemoryTariffConfig = sanitized;
     savePortalSyncStore();
   }
-  res.json({ success: true, config: sanitized });
+  res.json({
+    success: true,
+    config: sanitized,
+    firestoreQuotaCooldown: isServerFirestoreReadCooldown(),
+  });
 });
 
 app.post("/api/tariff-config", (req, res) => {

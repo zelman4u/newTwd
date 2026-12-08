@@ -26,7 +26,7 @@
  * - Amount After Due Date: Total Amount Due + 10% Penalty
  */
 
-import { computeOdometerConsumption } from './odometer';
+import { computeOdometerConsumption, resolveReadingOdometer } from './odometer';
 
 export const OFFICIAL_TARIFF_BASELINE_SCHEMA = 'twd_lwua_min_v3';
 
@@ -408,20 +408,7 @@ export function getReadingEffectiveBillAmount(
 ): number {
   if (!reading) return 0;
 
-  const rawPresent = (reading as any).presentReading;
-  const rawCurrent = (reading as any).currentReading;
-  const resolvedDial =
-    typeof rawCurrent === 'number' && rawCurrent > 0
-      ? rawCurrent
-      : typeof rawPresent === 'number' && rawPresent > 0
-        ? rawPresent
-        : rawCurrent ?? rawPresent;
-
-  const odoUsage = computeOdometerConsumption(
-    (reading as any).previousReading,
-    resolvedDial,
-    reading.consumption
-  ).consumption;
+  const odoUsage = resolveReadingOdometer(reading as any).consumption;
 
   const rawClass = reading.classification || fallbackClassification;
   const cls: 'Residential' | 'Commercial' =
@@ -445,11 +432,12 @@ export function getReadingEffectiveBillAmount(
     return calculateWaterTariff(odoUsage, cls, activeTariff);
   }
 
-  // Otherwise (paid, partially paid, or historical pre-effective-date bill), honor locked stored billAmount
+  // Otherwise (paid, partially paid, or historical pre-effective-date bill), honor locked positive stored billAmount.
+  // Never lock a ₱0.00 stored billAmount when positive consumption (> 0 m³) exists.
   if (
     typeof reading.billAmount === 'number' &&
     !Number.isNaN(reading.billAmount) &&
-    reading.billAmount >= 0
+    (odoUsage > 0 ? reading.billAmount > 0 : reading.billAmount >= 0)
   ) {
     return Math.round(reading.billAmount * 100) / 100;
   }
@@ -637,19 +625,19 @@ export function normalizeReadingToOfficialBaseline<
     return reading;
   }
 
-  const odo = computeOdometerConsumption(
-    reading.previousReading,
-    reading.currentReading ?? reading.presentReading,
-    reading.consumption
-  );
+  const odo = resolveReadingOdometer(reading);
   const prev = odo.previousReading;
   const curr = odo.currentReading;
   const m3 = odo.consumption;
 
+  const resolvedDueDate =
+    reading.dueDate ||
+    (reading.readingDate ? computeDefaultDueDate(reading.readingDate) : undefined);
+
   const repairedBillingPeriod = repairMismatchedBillingPeriod(
     reading.billingPeriod,
     reading.readingDate,
-    reading.dueDate
+    resolvedDueDate
   );
 
   const hasConditionAlert = Boolean(
@@ -731,6 +719,7 @@ export function normalizeReadingToOfficialBaseline<
       return {
         ...reading,
         ...(repairedBillingPeriod ? { billingPeriod: repairedBillingPeriod } : {}),
+        ...(resolvedDueDate && !reading.dueDate ? { dueDate: resolvedDueDate } : {}),
         previousReading: prev,
         presentReading: curr,
         currentReading: curr,
@@ -799,14 +788,14 @@ export function normalizeReadingToOfficialBaseline<
     };
   }
 
-  // Lock billAmount ONLY when bill is paid/partial or prior to active tariff effective date
+  // Lock billAmount ONLY when bill is paid/partial or prior to active tariff effective date (and positive if consumption > 0)
   const activeCfg = getActiveTariffConfig();
   const useActiveTariff = shouldApplyActiveTariffToReading(reading, activeCfg);
   const hasLockedBill =
     !useActiveTariff &&
     typeof reading.billAmount === 'number' &&
     !Number.isNaN(reading.billAmount) &&
-    reading.billAmount >= 0;
+    (m3 > 0 ? reading.billAmount > 0 : reading.billAmount >= 0);
 
   const effectiveCfg = activeCfg;
   const basic = hasLockedBill
@@ -851,6 +840,7 @@ export function normalizeReadingToOfficialBaseline<
   return {
     ...reading,
     ...(repairedBillingPeriod ? { billingPeriod: repairedBillingPeriod } : {}),
+    ...(isIssuedOrPaid && resolvedDueDate && !reading.dueDate ? { dueDate: resolvedDueDate } : {}),
     status: isIssuedOrPaid && reading.status !== 'cancelled' ? 'verified' : resolvedUnbilledStatus,
     ...(isIssuedOrPaid ? { isBillingIssued: true } : {}),
     ...(shouldFlagHighUsage && !isIssuedOrPaid
@@ -1086,6 +1076,10 @@ export function isOfficialBillIssued(
         orNumber?: string;
         billAmount?: number;
         dueDate?: string;
+        previousReading?: number;
+        presentReading?: number;
+        currentReading?: number;
+        consumption?: number;
       }
     | null
     | undefined
@@ -1110,11 +1104,16 @@ export function isOfficialBillIssued(
   ) {
     return true;
   }
-  if (reading.status !== 'verified') return false;
+  if (reading.status !== 'verified' && reading.status !== 'approved') return false;
   if (typeof reading.isBillingIssued === 'boolean') {
     return reading.isBillingIssued;
   }
-  return typeof reading.billAmount === 'number' && Boolean(reading.dueDate);
+  const odo = resolveReadingOdometer(reading);
+  return (
+    (typeof reading.billAmount === 'number' && reading.billAmount > 0) ||
+    Boolean(reading.dueDate) ||
+    odo.consumption > 0
+  );
 }
 
 /**
@@ -1449,6 +1448,7 @@ export function evaluateCanonicalAccountDelinquency<
     id?: string;
     status?: string;
     accountNumber?: string;
+    meterNumber?: string;
     consumerName?: string;
     classification?: string;
     dueDate?: string;
@@ -1460,7 +1460,7 @@ export function evaluateCanonicalAccountDelinquency<
   allReadings: T[],
   accountNumberOrConsumer:
     | string
-    | { accountNumber?: string | null; name?: string | null; consumerType?: string | null }
+    | { accountNumber?: string | null; meterNumber?: string | null; name?: string | null; consumerType?: string | null }
     | null
     | undefined,
   fallbackClassification: 'Residential' | 'Commercial' | string = 'Residential',
@@ -1470,6 +1470,10 @@ export function evaluateCanonicalAccountDelinquency<
     typeof accountNumberOrConsumer === 'string'
       ? accountNumberOrConsumer
       : accountNumberOrConsumer?.accountNumber;
+  const meterRaw =
+    typeof accountNumberOrConsumer === 'object' && accountNumberOrConsumer
+      ? accountNumberOrConsumer.meterNumber
+      : undefined;
   const consumerName =
     typeof accountNumberOrConsumer === 'object' && accountNumberOrConsumer
       ? accountNumberOrConsumer.name
@@ -1479,24 +1483,34 @@ export function evaluateCanonicalAccountDelinquency<
     fallbackClassification;
 
   const normAcc = String(accRaw || '').replace(/^#/, '').trim().toUpperCase();
+  const normMeterRaw = String(meterRaw || '').trim().toUpperCase();
+  const normMeter =
+    normMeterRaw && !normMeterRaw.startsWith('PENDING') && normMeterRaw !== 'UNASSIGNED'
+      ? normMeterRaw
+      : '';
   const issuedBills = (Array.isArray(allReadings) ? allReadings : []).filter((r) => {
     if (!r || r.status === 'cancelled' || !isOfficialBillIssued(r as any)) return false;
-    if (!normAcc) return true;
+    if (!normAcc && !normMeter) return true;
     const rAcc = String(r.accountNumber || '').replace(/^#/, '').trim().toUpperCase();
-    if (rAcc) return rAcc === normAcc;
-    return Boolean(
-      !rAcc &&
-        r.consumerName &&
-        consumerName &&
-        String(r.consumerName).toLowerCase() === String(consumerName).toLowerCase()
-    );
+    const rMeter = String(r.meterNumber || '').trim().toUpperCase();
+    if (normAcc && rAcc === normAcc) return true;
+    if (normMeter && rMeter === normMeter) return true;
+    if (!rAcc && r.consumerName && consumerName) {
+      return String(r.consumerName).toLowerCase() === String(consumerName).toLowerCase();
+    }
+    return false;
   });
 
   // Compute non-overlapping incremental obligations so 0 m³ carried-arrears-only echo notices
   // never inflate unpaid/overdue cycle counts or trigger false 3-cycle Disconnection Notices.
   const combinedIncMap = new Map<string, AccountBillIncrementalBreakdown>();
-  if (normAcc) {
-    const singleMap = computeAccountBillIncrementalMap(issuedBills, normAcc, clsFallback);
+  if (normAcc || normMeter) {
+    const singleMap = computeAccountBillIncrementalMap(
+      issuedBills,
+      normAcc || normMeter,
+      clsFallback,
+      normMeter || undefined
+    );
     singleMap.forEach((v, k) => combinedIncMap.set(k, v));
   } else {
     const accSet = new Set<string>();
@@ -1570,7 +1584,8 @@ export function evaluateCanonicalAccountDelinquency<
   const outstandingBalance = computeAccountOutstandingBalance(
     issuedBills,
     normAcc || undefined,
-    clsFallback
+    clsFallback,
+    normMeter || undefined
   );
 
   const hasGenuineOutstanding = outstandingBalance > 0.01 && unpaidBills.length > 0;
@@ -1650,6 +1665,14 @@ export function isAccountDisconnectionPartialLocked(
  * and submission/issuance timestamps so carried arrears NEVER invert backwards.
  */
 function compareAccountBillsChronologicalAsc(a: any, b: any): number {
+  const bpKeyA = getNormalizedBillingPeriodKey(a);
+  const bpKeyB = getNormalizedBillingPeriodKey(b);
+  const validBpA = /^\d{4}-\d{2}$/.test(bpKeyA);
+  const validBpB = /^\d{4}-\d{2}$/.test(bpKeyB);
+  if (validBpA && validBpB && bpKeyA !== bpKeyB) {
+    return bpKeyA.localeCompare(bpKeyB);
+  }
+
   const dateA = new Date(a?.readingDate || a?.billingIssuedAt || a?.createdAt || 0).getTime() || 0;
   const dateB = new Date(b?.readingDate || b?.billingIssuedAt || b?.createdAt || 0).getTime() || 0;
   if (dateA !== dateB) return dateA - dateB;
@@ -1810,18 +1833,28 @@ export interface AccountBillIncrementalBreakdown {
 export function computeAccountBillIncrementalMap(
   readings: any[],
   accountNumber: string,
-  fallbackClassification: 'Residential' | 'Commercial' | string = 'Residential'
+  fallbackClassification: 'Residential' | 'Commercial' | string = 'Residential',
+  meterNumber?: string | null
 ): Map<string, AccountBillIncrementalBreakdown> {
   const result = new Map<string, AccountBillIncrementalBreakdown>();
-  if (!Array.isArray(readings) || !accountNumber) return result;
-  const cleanTargetAcc = String(accountNumber).replace(/^#/, '').trim().toUpperCase();
-  if (!cleanTargetAcc) return result;
+  if (!Array.isArray(readings) || (!accountNumber && !meterNumber)) return result;
+  const cleanTargetAcc = String(accountNumber || '').replace(/^#/, '').trim().toUpperCase();
+  const cleanTargetMeterRaw = String(meterNumber || '').trim().toUpperCase();
+  const cleanTargetMeter =
+    cleanTargetMeterRaw && !cleanTargetMeterRaw.startsWith('PENDING') && cleanTargetMeterRaw !== 'UNASSIGNED'
+      ? cleanTargetMeterRaw
+      : '';
+  if (!cleanTargetAcc && !cleanTargetMeter) return result;
 
   const chronological = readings
     .filter(r => {
       if (!r || r.status === 'cancelled' || !isOfficialBillIssued(r)) return false;
       const rAcc = String(r.accountNumber || '').replace(/^#/, '').trim().toUpperCase();
-      return rAcc === cleanTargetAcc;
+      const rMeter = String(r.meterNumber || '').trim().toUpperCase();
+      return (
+        (cleanTargetAcc && rAcc === cleanTargetAcc) ||
+        (cleanTargetMeter && rMeter === cleanTargetMeter)
+      );
     })
     .sort(compareAccountBillsChronologicalAsc);
 
@@ -1914,26 +1947,43 @@ export function computeAccountBillIncrementalMap(
 export function computeAccountOutstandingBalance(
   readings: any[],
   accountNumber?: string | null,
-  fallbackClassification: 'Residential' | 'Commercial' | string = 'Residential'
+  fallbackClassification: 'Residential' | 'Commercial' | string = 'Residential',
+  meterNumber?: string | null
 ): number {
   if (!Array.isArray(readings) || readings.length === 0) return 0;
   const cleanTargetAcc = accountNumber
     ? String(accountNumber).replace(/^#/, '').trim().toUpperCase()
     : '';
+  const cleanTargetMeterRaw = meterNumber ? String(meterNumber).trim().toUpperCase() : '';
+  const cleanTargetMeter =
+    cleanTargetMeterRaw && !cleanTargetMeterRaw.startsWith('PENDING') && cleanTargetMeterRaw !== 'UNASSIGNED'
+      ? cleanTargetMeterRaw
+      : '';
 
   const validBills = readings.filter(r => {
     if (!r || r.status === 'cancelled' || !isOfficialBillIssued(r)) return false;
-    if (cleanTargetAcc) {
+    if (cleanTargetAcc || cleanTargetMeter) {
       const rAcc = String(r.accountNumber || '').replace(/^#/, '').trim().toUpperCase();
-      if (rAcc !== cleanTargetAcc) return false;
+      const rMeter = String(r.meterNumber || '').trim().toUpperCase();
+      if (
+        !(cleanTargetAcc && rAcc === cleanTargetAcc) &&
+        !(cleanTargetMeter && rMeter === cleanTargetMeter)
+      ) {
+        return false;
+      }
     }
     return true;
   });
 
   if (validBills.length === 0) return 0;
 
-  if (cleanTargetAcc) {
-    const breakdownMap = computeAccountBillIncrementalMap(validBills, cleanTargetAcc, fallbackClassification);
+  if (cleanTargetAcc || cleanTargetMeter) {
+    const breakdownMap = computeAccountBillIncrementalMap(
+      validBills,
+      cleanTargetAcc,
+      fallbackClassification,
+      cleanTargetMeter || undefined
+    );
     let total = 0;
     breakdownMap.forEach((v) => {
       total += v.incrementalRemaining;

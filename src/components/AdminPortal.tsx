@@ -5274,19 +5274,24 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
   const isConsumerRecordPending = (c: Consumer): boolean =>
     !isRealIssuedAccountNumber(c.accountNumber) || isPendingConsumerStatus(c.status);
 
-  // Unified live balance helper for Consumers module (uses canonical issued bills when present, falling back to cached consumer balance)
+  // Unified live balance helper for Consumers module (strictly derived from issued bills; zero-reading accounts always show ₱0.00)
   const getLiveConsumerBalance = (c: Consumer): number => {
     if (!isRealIssuedAccountNumber(c.accountNumber)) return 0;
     const accNorm = String(c.accountNumber || '').replace(/^#/, '').trim().toUpperCase();
+    const meterRaw = String(c.meterNumber || '').trim().toUpperCase();
+    const meterNorm =
+      meterRaw && !meterRaw.startsWith('PENDING') && meterRaw !== 'UNASSIGNED' ? meterRaw : '';
     const hasIssued = readings.some(
       r =>
-        String(r.accountNumber || '').replace(/^#/, '').trim().toUpperCase() === accNorm &&
         r.status !== 'cancelled' &&
-        isOfficialBillIssued(r)
+        isOfficialBillIssued(r) &&
+        (String(r.accountNumber || '').replace(/^#/, '').trim().toUpperCase() === accNorm ||
+          (meterNorm && String(r.meterNumber || '').trim().toUpperCase() === meterNorm))
     );
-    return hasIssued
-      ? computeAccountOutstandingBalance(readings, c.accountNumber, c.consumerType)
-      : Number(c.outstandingBalance || 0);
+    if (hasIssued) {
+      return computeAccountOutstandingBalance(readings, c.accountNumber, c.consumerType, c.meterNumber);
+    }
+    return readings.length > 0 ? 0 : Number(c.outstandingBalance || 0);
   };
 
   // Filtered and sorted consumers list logic
@@ -5442,7 +5447,7 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
         </div>
 
         {/* Connected User Badge */}
-        <div className="px-5 py-4 bg-slate-850/40 border-b border-slate-800 flex items-center space-x-3 shrink-0">
+        <div className="px-5 py-4 bg-slate-950/60 border-b border-slate-800 flex items-center space-x-3 shrink-0">
           <div className="h-8 w-8 rounded-full bg-blue-500/10 text-blue-400 flex items-center justify-center font-bold text-xs">
             AD
           </div>
@@ -5653,9 +5658,9 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
   );
 
   return (
-    <div className="min-h-screen bg-slate-50 flex" id="administrative-portal">
+    <div className="min-h-dvh w-full max-w-full overflow-x-hidden bg-slate-50 flex" id="administrative-portal">
       {/* Steady Side Navigation panel on Desktop (lg+) */}
-      <aside className="hidden lg:flex w-64 h-screen sticky top-0 bg-slate-900 text-slate-400 flex-col justify-between shrink-0 border-r border-slate-850 z-30 select-none">
+      <aside className="hidden lg:flex w-64 h-dvh sticky top-0 bg-slate-900 text-slate-400 flex-col justify-between shrink-0 border-r border-slate-800 z-30 select-none">
         {renderSidebarContent(false)}
       </aside>
 
@@ -5676,9 +5681,9 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
       )}
 
       {/* Main Administrative Workplace Area */}
-      <main ref={mainScrollRef} className="flex-grow flex flex-col h-screen overflow-y-auto min-w-0">
+      <main ref={mainScrollRef} className="flex-grow flex flex-col h-dvh overflow-y-auto overflow-x-hidden min-w-0">
         {/* Upper Action Bar (Sticky at Top) */}
-        <header className="sticky top-0 z-40 h-20 bg-white border-b border-slate-200/85 px-4 sm:px-8 flex items-center justify-between shadow-sm shrink-0">
+        <header className="sticky top-0 z-40 min-h-16 sm:h-20 py-2 sm:py-0 bg-white border-b border-slate-200/85 px-3 sm:px-6 lg:px-8 flex items-center justify-between gap-2 shadow-sm shrink-0">
           <div className="flex items-center space-x-3 min-w-0">
             {/* Mobile Hamburger Menu Button */}
             <button
@@ -6038,7 +6043,7 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
         </header>
 
         {/* TAB WORKSPACE MODULE CONTENT */}
-        <div className="p-4 sm:p-8 flex-grow w-full min-w-0">
+        <div className="p-3 sm:p-6 lg:p-8 flex-grow w-full min-w-0">
           
           {/* Data Loading Indicator when initial data, refresh, or tab switch is executing */}
           {isInitialLoading || isRefreshing || isTabLoading ? (
@@ -6191,115 +6196,71 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
           )}
 
           {/* 2. RECORDS MODULE (Read-only Central Archive) */}
-          {activeTab === 'records' && (
-            <div className="space-y-6 animate-fade-in" id="records-tab">
-              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-xl">
-                <div className="flex items-start sm:items-center space-x-3.5">
-                  <div className="p-3 bg-blue-600/20 border border-blue-500/30 rounded-xl text-blue-400 shrink-0">
-                    <FolderLock className="h-5 w-5" />
-                  </div>
-                  <div>
-                    <h3 className="text-base sm:text-lg font-black text-white tracking-tight font-sans">
-                      Central Records & Official Reports Archive
+          {activeTab === 'records' && (() => {
+            const billsCount = readings.filter(r => isOfficialBillIssued(r)).length;
+            const receiptsCount = readings.filter(
+              r => isOfficialBillIssued(r) && (r.paymentStatus === 'paid' || (r.paymentStatus === 'partial' && Number(r.paidAmount || 0) > 0))
+            ).length;
+            const recordTabs: {
+              key: 'reports' | 'consumers' | 'meters' | 'readings' | 'bills' | 'payments' | 'audit';
+              label: string;
+              count: number;
+            }[] = [
+              { key: 'reports', label: 'Official Reports', count: 11 },
+              { key: 'consumers', label: 'Consumers', count: consumers.length },
+              { key: 'meters', label: 'Water Meters', count: meters.length },
+              { key: 'readings', label: 'Readings', count: readings.length },
+              { key: 'bills', label: 'Bills', count: billsCount },
+              { key: 'payments', label: 'Payments', count: receiptsCount },
+              { key: 'audit', label: 'Activity Log', count: auditLogs.length },
+            ];
+
+            return (
+            <div className="space-y-5 animate-fade-in" id="records-tab">
+              {/* Clean Unified Header + Underline Tab Bar */}
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
+                <div className="px-5 py-4 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <h3 className="text-lg font-bold text-white tracking-tight">
+                      Records &amp; Reports
                     </h3>
-                    <p className="text-xs text-slate-400 mt-1 max-w-2xl leading-relaxed">
-                      Read-only regulatory archive and PD 198 report generation center. Master database records are immutable here for audit compliance.
+                    <p className="text-sm text-slate-400 mt-0.5">
+                      Browse district archive lists or generate printable PDF reports.
                     </p>
                   </div>
-                </div>
-                <div className="flex items-center space-x-2 shrink-0">
-                  <div className="bg-slate-950 border border-slate-800 px-3.5 py-2 rounded-xl text-xs font-mono font-bold text-emerald-400 flex items-center gap-2 shadow-inner">
-                    <ShieldCheck className="h-4 w-4 text-emerald-400 shrink-0" />
-                    <span>Audit Locked</span>
+                  <div className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-400 shrink-0">
+                    <ShieldCheck className="h-4 w-4 shrink-0" />
+                    <span>Read-Only Archive</span>
                   </div>
                 </div>
-              </div>
 
-              {/* Records Sub-Navigation Tabs — Unified with Admin Portal Dark Slate Modules */}
-              <div className="flex flex-wrap gap-2 border-b border-slate-800 pb-3">
-                <button
-                  type="button"
-                  onClick={() => setRecordsTab('reports')}
-                  className={`px-4 py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider transition flex items-center space-x-2 cursor-pointer ${
-                    recordsTab === 'reports'
-                      ? 'bg-blue-600 text-white shadow-sm ring-2 ring-blue-500/30'
-                      : 'bg-slate-900 text-slate-300 border border-slate-800 hover:bg-slate-800 hover:text-white'
-                  }`}
-                >
-                  <FileSpreadsheet className="h-4 w-4 shrink-0" />
-                  <span>Official Reports Center (PDF)</span>
-                  <span className={`font-mono font-bold text-[10px] px-1.5 py-0.5 rounded-md ${
-                    recordsTab === 'reports' ? 'bg-black/25 text-white' : 'bg-slate-800 text-slate-300'
-                  }`}>
-                    11 Reports
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setRecordsTab('consumers')}
-                  className={`px-4 py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider transition cursor-pointer ${
-                    recordsTab === 'consumers'
-                      ? 'bg-blue-600 text-white shadow-sm ring-2 ring-blue-500/30'
-                      : 'bg-slate-900 text-slate-300 border border-slate-800 hover:bg-slate-800 hover:text-white'
-                  }`}
-                >
-                  Consumers Archive ({consumers.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setRecordsTab('meters')}
-                  className={`px-4 py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider transition cursor-pointer ${
-                    recordsTab === 'meters'
-                      ? 'bg-blue-600 text-white shadow-sm ring-2 ring-blue-500/30'
-                      : 'bg-slate-900 text-slate-300 border border-slate-800 hover:bg-slate-800 hover:text-white'
-                  }`}
-                >
-                  Water Meters Inventory ({meters.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setRecordsTab('readings')}
-                  className={`px-4 py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider transition cursor-pointer ${
-                    recordsTab === 'readings'
-                      ? 'bg-blue-600 text-white shadow-sm ring-2 ring-blue-500/30'
-                      : 'bg-slate-900 text-slate-300 border border-slate-800 hover:bg-slate-800 hover:text-white'
-                  }`}
-                >
-                  Readings Trail ({readings.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setRecordsTab('bills')}
-                  className={`px-4 py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider transition cursor-pointer ${
-                    recordsTab === 'bills'
-                      ? 'bg-blue-600 text-white shadow-sm ring-2 ring-blue-500/30'
-                      : 'bg-slate-900 text-slate-300 border border-slate-800 hover:bg-slate-800 hover:text-white'
-                  }`}
-                >
-                  Bills Ledger ({readings.filter(r => isOfficialBillIssued(r)).length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setRecordsTab('payments')}
-                  className={`px-4 py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider transition cursor-pointer ${
-                    recordsTab === 'payments'
-                      ? 'bg-blue-600 text-white shadow-sm ring-2 ring-blue-500/30'
-                      : 'bg-slate-900 text-slate-300 border border-slate-800 hover:bg-slate-800 hover:text-white'
-                  }`}
-                >
-                  Receipts Log ({readings.filter(r => isOfficialBillIssued(r) && (r.paymentStatus === 'paid' || (r.paymentStatus === 'partial' && Number(r.paidAmount || 0) > 0))).length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setRecordsTab('audit')}
-                  className={`px-4 py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider transition cursor-pointer ${
-                    recordsTab === 'audit'
-                      ? 'bg-blue-600 text-white shadow-sm ring-2 ring-blue-500/30'
-                      : 'bg-slate-900 text-slate-300 border border-slate-800 hover:bg-slate-800 hover:text-white'
-                  }`}
-                >
-                  System Security Audit ({auditLogs.length})
-                </button>
+                {/* Clean Horizontal Underline Tabs */}
+                <div className="px-3 sm:px-6 border-t border-slate-800 flex items-center gap-1 overflow-x-auto no-scrollbar">
+                  {recordTabs.map((tab) => {
+                    const isActive = recordsTab === tab.key;
+                    return (
+                      <button
+                        key={tab.key}
+                        type="button"
+                        onClick={() => setRecordsTab(tab.key)}
+                        className={`relative px-3.5 py-3 text-sm font-medium transition whitespace-nowrap shrink-0 flex items-center gap-2 cursor-pointer border-b-2 -mb-px ${
+                          isActive
+                            ? 'border-sky-400 text-white'
+                            : 'border-transparent text-slate-400 hover:text-slate-200 hover:border-slate-700'
+                        }`}
+                      >
+                        <span>{tab.label}</span>
+                        <span
+                          className={`text-xs font-mono tabular-nums ${
+                            isActive ? 'text-sky-400' : 'text-slate-500'
+                          }`}
+                        >
+                          {tab.count.toLocaleString()}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
               {/* Reports Center Module View */}
@@ -6334,59 +6295,47 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                 />
               )}
             </div>
-          )}
+            );
+          })()}
 
           {/* 4. APPROVALS MODULE */}
-          {activeTab === 'approvals' && (
-            <div className="space-y-6 animate-fade-in" id="approvals-tab">
-              {/* Dark, Eye-Friendly Header */}
-              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 sm:p-6 flex flex-col gap-4 shadow-xl">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                  <div>
-                    <h3 className="text-base sm:text-lg font-black text-white tracking-tight font-sans">Meter Reading Approvals & Automatic Billing</h3>
-                    <p className="text-xs text-slate-400 mt-1 max-w-2xl leading-relaxed">
-                      Review field meter inspections (Previous Baseline → Present Inspection → Current Usage). Approving a reading automatically triggers official consumer billing, preserves 5-digit odometer continuity (00000–99999), and updates both Consumer Portal and Mobile Field Terminal.
+          {activeTab === 'approvals' && (() => {
+            const pendingApprovalsAll = readings.filter(
+              r => r.status === 'pending' || r.status === 'flagged_abnormal' || (r.status as string) === 'pending_approval'
+            );
+            const flaggedApprovalsCount = pendingApprovalsAll.filter(
+              r =>
+                r.status === 'flagged_abnormal' ||
+                Number(r.consumption || 0) >= 20 ||
+                Boolean(r.meterCondition && r.meterCondition.trim().toUpperCase() !== 'NORMAL')
+            ).length;
+            const activePendingReadersCount = new Set(
+              pendingApprovalsAll.map(r => (r.meterReaderName && r.meterReaderName.trim()) ? r.meterReaderName.trim() : 'Field Reader')
+            ).size;
+            const historyApprovalsCount = readings.filter(
+              r => r.status !== 'pending' && r.status !== 'flagged_abnormal' && (r.status as string) !== 'pending_approval'
+            ).length;
+
+            return (
+            <div className="space-y-5 animate-fade-in" id="approvals-tab">
+              {/* Unified Command Header + 4-Column Tabular KPI Strip + Live Sync Rail */}
+              <div className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
+                <div className="p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                  <div className="space-y-1 min-w-0">
+                    <h3 className="text-base sm:text-lg font-bold text-white tracking-tight">
+                      Meter Reading Approvals &amp; Automatic Billing
+                    </h3>
+                    <p className="text-xs text-slate-400 max-w-2xl leading-relaxed">
+                      Verify field meter inspections before issuing official consumer billing statements and rolling forward 5-digit odometer baselines (00000–99999).
                     </p>
                   </div>
-                  <div className="flex items-center space-x-3 shrink-0">
-                    <div className="bg-slate-950 border border-slate-800 px-4 py-2.5 rounded-xl text-center shadow-inner">
-                      <span className="text-xl sm:text-2xl font-black text-amber-400 block leading-tight font-mono">
-                        {readings.filter(r => r.status === 'pending' || r.status === 'flagged_abnormal' || (r.status as string) === 'pending_approval').length}
-                      </span>
-                      <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Pending Approvals</span>
-                    </div>
-                  </div>
-                </div>
 
-                {/* Live System Site & Mobile Field Terminal Connection Bar */}
-                <div className="pt-3 border-t border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-                  <div className="flex items-center gap-2.5 flex-wrap">
-                    <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md font-bold border ${
-                      IS_HOSTED_ON_SYSTEM_SITE || mobileBridgeStatus?.systemSiteConnected
-                        ? 'bg-blue-950/70 text-blue-300 border-blue-800/70'
-                        : 'bg-slate-800/80 text-slate-300 border-slate-700'
-                    }`}>
-                      <span className={`h-2 w-2 rounded-full ${IS_HOSTED_ON_SYSTEM_SITE || mobileBridgeStatus?.systemSiteConnected ? 'bg-blue-400' : 'bg-amber-400'}`} />
-                      <span className="font-mono text-[11px]">{SYSTEM_SITE_URL.replace(/^https?:\/\//, '')}</span>
-                    </span>
-                    <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md font-bold border ${
-                      mobileBridgeStatus?.connected
-                        ? 'bg-emerald-950/70 text-emerald-300 border-emerald-800/70'
-                        : 'bg-amber-950/70 text-amber-300 border-amber-800/70'
-                    }`}>
-                      <span className={`h-2 w-2 rounded-full ${mobileBridgeStatus?.connected ? 'bg-emerald-400' : 'bg-amber-400'}`} />
-                      <span className="font-mono text-[11px]">{MOBILE_FIELD_TERMINAL_URL.replace(/^https?:\/\//, '')}</span>
-                    </span>
-                    {typeof mobileBridgeStatus?.latencyMs === 'number' && (
-                      <span className="text-slate-500 font-mono text-[11px]">• {mobileBridgeStatus.latencyMs}ms</span>
-                    )}
-                  </div>
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
                     <button
                       type="button"
                       onClick={handleSyncMobileTerminalNow}
                       disabled={isSyncingMobileBridge}
-                      className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-60 text-slate-200 font-bold text-xs border border-slate-700 transition inline-flex items-center gap-1.5 cursor-pointer"
+                      className="px-3.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-60 text-slate-200 font-semibold text-xs border border-slate-700 transition inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
                     >
                       <RefreshCw className={`h-3.5 w-3.5 text-sky-400 ${isSyncingMobileBridge ? 'animate-spin' : ''}`} />
                       <span>{isSyncingMobileBridge ? 'Syncing...' : 'Sync Live Nodes'}</span>
@@ -6396,18 +6345,18 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                         href={`${SYSTEM_SITE_URL}/`}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs border border-slate-700 transition inline-flex items-center gap-1.5"
+                        className="px-3.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-xs border border-slate-700 transition inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
                       >
                         <Globe className="h-3.5 w-3.5 text-blue-400" />
                         <span>System Site</span>
-                        <ExternalLink className="h-3 w-3 opacity-80" />
+                        <ExternalLink className="h-3 w-3 opacity-75" />
                       </a>
                     )}
                     <a
                       href={`${MOBILE_FIELD_TERMINAL_URL}/`}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="px-3 py-1.5 rounded-lg bg-blue-600/20 hover:bg-blue-600/30 text-blue-300 font-bold text-xs border border-blue-500/40 transition inline-flex items-center gap-1.5"
+                      className="px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold text-xs transition inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
                     >
                       <Smartphone className="h-3.5 w-3.5" />
                       <span>Open Mobile App</span>
@@ -6415,45 +6364,120 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                     </a>
                   </div>
                 </div>
+
+                {/* 4-Column Hairline-Divided Tabular KPI Strip */}
+                <div className="border-t border-slate-800 grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 sm:divide-x divide-slate-800">
+                  <button
+                    type="button"
+                    onClick={() => setApprovalsSubTab('pending')}
+                    className={`px-4 py-3 text-left transition cursor-pointer ${
+                      approvalsSubTab === 'pending'
+                        ? 'bg-slate-800/45 shadow-[inset_0_-2px_0_0_#f59e0b]'
+                        : 'hover:bg-slate-800/30'
+                    }`}
+                  >
+                    <span className="text-xs font-medium text-slate-400 block">Pending Verification</span>
+                    <span className="text-xl font-bold font-mono tabular-nums text-amber-400 mt-0.5 block leading-tight">
+                      {pendingApprovalsAll.length}
+                    </span>
+                  </button>
+
+                  <div className="px-4 py-3 text-left">
+                    <span className="text-xs font-medium text-slate-400 block">Flagged / High Usage</span>
+                    <span className={`text-xl font-bold font-mono tabular-nums mt-0.5 block leading-tight ${flaggedApprovalsCount > 0 ? 'text-rose-400' : 'text-slate-200'}`}>
+                      {flaggedApprovalsCount}
+                    </span>
+                  </div>
+
+                  <div className="px-4 py-3 text-left">
+                    <span className="text-xs font-medium text-slate-400 block">Field Readers in Queue</span>
+                    <span className="text-xl font-bold font-mono tabular-nums text-sky-400 mt-0.5 block leading-tight">
+                      {activePendingReadersCount}
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setApprovalsSubTab('history')}
+                    className={`px-4 py-3 text-left transition cursor-pointer ${
+                      approvalsSubTab === 'history'
+                        ? 'bg-slate-800/45 shadow-[inset_0_-2px_0_0_#3b82f6]'
+                        : 'hover:bg-slate-800/30'
+                    }`}
+                  >
+                    <span className="text-xs font-medium text-slate-400 block">Approval History</span>
+                    <span className="text-xl font-bold font-mono tabular-nums text-emerald-400 mt-0.5 block leading-tight">
+                      {historyApprovalsCount}
+                    </span>
+                  </button>
+                </div>
+
+                {/* Live Connection Status Rail */}
+                <div className="border-t border-slate-800 bg-slate-950/60 px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className={`h-1.5 w-1.5 rounded-full ${IS_HOSTED_ON_SYSTEM_SITE || mobileBridgeStatus?.systemSiteConnected ? 'bg-blue-400' : 'bg-amber-400'}`} />
+                      <span className="font-mono text-slate-300">{SYSTEM_SITE_URL.replace(/^https?:\/\//, '')}</span>
+                    </span>
+                    <span aria-hidden="true" className="text-slate-600">·</span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className={`h-1.5 w-1.5 rounded-full ${mobileBridgeStatus?.connected ? 'bg-emerald-400' : 'bg-amber-400'}`} />
+                      <span className="font-mono text-slate-300">{MOBILE_FIELD_TERMINAL_URL.replace(/^https?:\/\//, '')}</span>
+                    </span>
+                    {typeof mobileBridgeStatus?.latencyMs === 'number' && (
+                      <>
+                        <span aria-hidden="true" className="text-slate-600">·</span>
+                        <span className="font-mono tabular-nums text-slate-400">{mobileBridgeStatus.latencyMs} ms</span>
+                      </>
+                    )}
+                  </div>
+                  <span className="text-slate-500 hidden sm:inline">
+                    Real-time bridge between Consumer Portal and Mobile Field Terminal
+                  </span>
+                </div>
               </div>
 
-              {/* Sub-tab Navigation */}
-              <div className="flex border-b border-slate-800 space-x-6">
-                <button
-                  onClick={() => setApprovalsSubTab('pending')}
-                  className={`pb-3 text-xs font-bold transition border-b-2 flex items-center space-x-2 cursor-pointer ${
-                    approvalsSubTab === 'pending'
-                      ? 'border-blue-500 text-blue-400'
-                      : 'border-transparent text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  <span>Pending Verification</span>
-                  <span className="bg-amber-950/80 text-amber-300 border border-amber-800/80 text-[11px] font-semibold px-2 py-0.5 rounded-full font-mono">
-                    {readings.filter(r => r.status === 'pending' || r.status === 'flagged_abnormal' || (r.status as string) === 'pending_approval').length}
-                  </span>
-                </button>
+              {/* Segmented Sub-Tab Navigation */}
+              <div className="bg-slate-900 border border-slate-800 rounded-xl p-1.5 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setApprovalsSubTab('pending')}
+                    className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0 ${
+                      approvalsSubTab === 'pending'
+                        ? 'bg-blue-600 text-white shadow-xs'
+                        : 'text-slate-400 hover:bg-slate-800/80 hover:text-white'
+                    }`}
+                  >
+                    <span>Pending Verification</span>
+                    <span className={`font-mono tabular-nums text-[11px] ${approvalsSubTab === 'pending' ? 'text-blue-100' : 'text-amber-400'}`}>
+                      {pendingApprovalsAll.length}
+                    </span>
+                  </button>
 
-                <button
-                  onClick={() => setApprovalsSubTab('history')}
-                  className={`pb-3 text-xs font-bold transition border-b-2 flex items-center space-x-2 cursor-pointer ${
-                    approvalsSubTab === 'history'
-                      ? 'border-blue-500 text-blue-400'
-                      : 'border-transparent text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  <span>Approval History</span>
-                  <span className="bg-slate-800 text-slate-300 border border-slate-750 text-[11px] font-semibold px-2 py-0.5 rounded-full font-mono">
-                    {readings.filter(r => r.status !== 'pending' && r.status !== 'flagged_abnormal' && (r.status as string) !== 'pending_approval').length}
-                  </span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => setApprovalsSubTab('history')}
+                    className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0 ${
+                      approvalsSubTab === 'history'
+                        ? 'bg-blue-600 text-white shadow-xs'
+                        : 'text-slate-400 hover:bg-slate-800/80 hover:text-white'
+                    }`}
+                  >
+                    <span>Approval History</span>
+                    <span className="font-mono tabular-nums text-[11px] opacity-80">
+                      {historyApprovalsCount}
+                    </span>
+                  </button>
+                </div>
               </div>
 
               {/* PENDING APPROVALS SUB-TAB */}
               {approvalsSubTab === 'pending' && (
                 <>
-                  {/* Search, Reader Filter, and Summary bar for pending items */}
+                  {/* Search, Reader Filter, and Batch Action Bar */}
                   {(() => {
-                    const pendingList = readings.filter(r => r.status === 'pending' || r.status === 'flagged_abnormal' || (r.status as string) === 'pending_approval');
+                    const pendingList = pendingApprovalsAll;
                     const distinctReaders: string[] = Array.from(
                       new Set<string>(
                         pendingList.map(r => (r.meterReaderName && r.meterReaderName.trim()) ? r.meterReaderName.trim() : 'Field Reader')
@@ -6461,24 +6485,23 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                     ).sort();
 
                     return (
-                      <div className="flex flex-col md:flex-row justify-between items-stretch md:items-center gap-3">
+                      <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 flex flex-col lg:flex-row justify-between items-stretch lg:items-center gap-3">
                         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 flex-1">
                           <div className="flex-1 sm:max-w-lg">
                             <SmartSearchBar
                               variant="dark"
                               value={pendingApprovalSearch}
                               onChange={setPendingApprovalSearch}
-                              placeholder="Smart search consumer name, account #, meter #, reader, period, or route..."
+                              placeholder="Search consumer name, account #, meter #, reader, period, or route..."
                               id="admin-approvals-pending-smart-search"
                             />
                           </div>
 
-                          {/* Filter by Reader Dropdown */}
-                          <div className="relative sm:w-64 shrink-0">
+                          <div className="sm:w-60 shrink-0">
                             <select
                               value={selectedPendingReaderFilter}
                               onChange={(e) => setSelectedPendingReaderFilter(e.target.value)}
-                              className="w-full min-h-[42px] bg-slate-900 border border-slate-800 rounded-xl py-2.5 pl-3.5 pr-8 text-xs text-slate-200 focus:outline-none focus:border-blue-500 shadow-inner font-medium cursor-pointer"
+                              className="w-full min-h-[40px] bg-slate-950 border border-slate-800 rounded-lg py-2 px-3 text-xs text-slate-200 focus:outline-none focus:border-blue-500 font-medium cursor-pointer"
                             >
                               <option value="all">All Readers ({pendingList.length} readings)</option>
                               {distinctReaders.map((reader) => {
@@ -6495,9 +6518,8 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                           </div>
                         </div>
 
-                        {/* Batch Action Controls */}
                         {pendingList.length > 0 && (
-                          <div className="flex items-center space-x-2 shrink-0">
+                          <div className="flex flex-wrap items-center gap-2 shrink-0">
                             <button
                               type="button"
                               onClick={() => {
@@ -6508,9 +6530,9 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                                 });
                                 setCollapsedReaderGroups(next);
                               }}
-                              className="px-3.5 py-2.5 bg-slate-800 hover:bg-slate-750 text-slate-300 hover:text-white font-bold rounded-xl text-xs transition flex items-center space-x-1.5 cursor-pointer border border-slate-700 shadow-xs"
+                              className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold rounded-lg text-xs transition cursor-pointer border border-slate-700 whitespace-nowrap shrink-0"
                             >
-                              <span>{distinctReaders.every(r => collapsedReaderGroups[r]) ? 'Expand All Readers' : 'Collapse All'}</span>
+                              {distinctReaders.every(r => collapsedReaderGroups[r]) ? 'Expand All' : 'Collapse All'}
                             </button>
 
                             <button
@@ -6542,10 +6564,10 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                                   });
                                 }
                               }}
-                              className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl text-xs transition shadow-md flex items-center space-x-1.5 cursor-pointer border border-emerald-500/40"
+                              className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold rounded-lg text-xs transition inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
                             >
-                              <CheckCheck className="h-4 w-4" />
-                              <span>Approve & Issue All ({pendingList.length})</span>
+                              <CheckCheck className="h-3.5 w-3.5" />
+                              <span>Approve &amp; Issue All ({pendingList.length})</span>
                             </button>
                           </div>
                         )}
@@ -6554,7 +6576,7 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                   })()}
 
                   {(() => {
-                    const pendingList = readings.filter(r => r.status === 'pending' || r.status === 'flagged_abnormal' || (r.status as string) === 'pending_approval');
+                    const pendingList = pendingApprovalsAll;
                     const filteredPending = pendingList.filter(r => {
                       const rName = (r.meterReaderName && r.meterReaderName.trim()) ? r.meterReaderName.trim() : 'Field Reader';
                       if (selectedPendingReaderFilter !== 'all' && rName !== selectedPendingReaderFilter) {
@@ -6575,21 +6597,21 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
 
                     if (filteredPending.length === 0) {
                       return (
-                        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-12 text-center space-y-3 shadow-xl">
-                          <CheckCircle className="h-12 w-12 text-slate-600 mx-auto" />
-                          <h4 className="text-base font-bold text-white">
+                        <div className="bg-slate-900 border border-slate-800 rounded-xl p-12 text-center space-y-2.5">
+                          <CheckCircle className="h-10 w-10 text-slate-600 mx-auto" />
+                          <h4 className="text-sm font-semibold text-white">
                             {pendingList.length === 0 ? 'No Pending Readings' : 'No Matching Readings'}
                           </h4>
                           <p className="text-xs text-slate-400 max-w-sm mx-auto leading-relaxed">
                             {pendingList.length === 0
                               ? 'All field readings have been reviewed, approved, and billed.'
-                              : 'No pending readings match your filter criteria or search query.'}
+                              : 'No pending readings match your current filter or search query.'}
                           </p>
                         </div>
                       );
                     }
 
-                    // Group readings by meter reader so readings sent by the same reader are NOT separated
+                    // Group readings by meter reader so readings sent by the same reader stay grouped
                     const readerGroupsMap = new Map<string, MeterReading[]>();
                     filteredPending.forEach(r => {
                       const rName = (r.meterReaderName && r.meterReaderName.trim()) ? r.meterReaderName.trim() : 'Field Reader';
@@ -6615,113 +6637,102 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                     });
 
                     return (
-                      <div className="space-y-6">
+                      <div className="space-y-5">
                         {readerGroups.map((group, gIdx) => {
                           const isCollapsed = !!collapsedReaderGroups[group.readerName];
+                          const flaggedInGroup = group.readings.filter(
+                            (r) =>
+                              r.status === 'flagged_abnormal' ||
+                              Number(r.consumption || 0) >= 20 ||
+                              Boolean(r.meterCondition && r.meterCondition.trim().toUpperCase() !== 'NORMAL')
+                          ).length;
+                          const readerMonogram = group.readerName
+                            .split(' ')
+                            .map(w => w[0])
+                            .join('')
+                            .substring(0, 2)
+                            .toUpperCase() || 'FR';
 
                           return (
-                            <div 
+                            <div
                               key={`reader-group-${group.readerName}-${gIdx}`}
-                              className="bg-slate-900 border border-slate-800 rounded-2xl shadow-xl overflow-hidden transition-all hover:border-slate-700/80"
+                              className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden"
                             >
-                              {/* READER BATCH HEADER: Groups all readings sent by this same reader together */}
-                              <div className="bg-slate-950/80 border-b border-slate-800/80 p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
-                                <div className="flex items-start sm:items-center space-x-3.5">
-                                  <div className="w-11 h-11 rounded-xl bg-blue-600 text-white flex items-center justify-center font-bold shadow-md shrink-0 border border-blue-500/30">
-                                    <UserCheck className="h-5 w-5" />
+                              {/* SINGLE-ELEVATION READER BATCH HEADER */}
+                              <div className="bg-slate-950/75 border-b border-slate-800 px-5 py-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                                <div className="flex items-center gap-3 min-w-0">
+                                  <div className="w-9 h-9 rounded-lg bg-blue-600 text-white flex items-center justify-center font-bold text-xs shrink-0">
+                                    {readerMonogram}
                                   </div>
-                                  <div>
-                                    <div className="flex items-center gap-2 flex-wrap">
-                                      <h4 className="text-base font-black text-white tracking-tight">
+                                  <div className="min-w-0">
+                                    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                                      <h4 className="text-sm font-bold text-white truncate">
                                         {group.readerName}
                                       </h4>
-                                      <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider bg-blue-950/80 text-blue-300 px-2.5 py-0.5 rounded-md border border-blue-800/80">
-                                        Field Officer Batch
+                                      <span className="text-xs text-slate-400">
+                                        · Field Officer Batch
                                       </span>
-                                      {group.readings.some(
-                                        (r) =>
-                                          r.status === 'flagged_abnormal' ||
-                                          Number(r.consumption || 0) >= 20 ||
-                                          Boolean(r.meterCondition && r.meterCondition.trim().toUpperCase() !== 'NORMAL')
-                                      ) && (
-                                        <span className="inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-wider bg-rose-950/90 text-rose-300 px-2.5 py-0.5 rounded-md border border-rose-700/80">
-                                          <AlertTriangle className="h-3 w-3 text-rose-400 shrink-0" />
-                                          <span>
-                                            {
-                                              group.readings.filter(
-                                                (r) =>
-                                                  r.status === 'flagged_abnormal' ||
-                                                  Number(r.consumption || 0) >= 20 ||
-                                                  Boolean(r.meterCondition && r.meterCondition.trim().toUpperCase() !== 'NORMAL')
-                                              ).length
-                                            }{' '}
-                                            High Usage / Condition Alert
-                                          </span>
+                                      {flaggedInGroup > 0 && (
+                                        <span className="text-xs font-semibold text-rose-400 inline-flex items-center gap-1">
+                                          · <AlertTriangle className="h-3 w-3 shrink-0" /> {flaggedInGroup} flagged
                                         </span>
                                       )}
                                     </div>
-                                    <div className="flex items-center gap-2 text-xs text-slate-400 mt-1 flex-wrap">
-                                      <span className="flex items-center gap-1">
-                                        <MapPin className="h-3.5 w-3.5 text-slate-500 shrink-0" />
-                                        <span>{group.routes.join(', ') || 'Tagoloan Municipal Routes'}</span>
-                                      </span>
-                                      <span>•</span>
-                                      <span>Date: <strong className="text-slate-300 font-semibold">{group.latestDate}</strong></span>
+                                    <div className="text-xs text-slate-400 mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                                      <span>{group.routes.join(', ') || 'Tagoloan Municipal Routes'}</span>
+                                      <span aria-hidden="true" className="text-slate-600">·</span>
+                                      <span className="font-mono tabular-nums text-slate-300">{group.latestDate}</span>
                                     </div>
                                   </div>
                                 </div>
 
-                                {/* Aggregate Batch Stats & Batch Approval Actions */}
-                                <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
-                                  {/* Readings Count */}
-                                  <div className="bg-slate-900 border border-slate-800 px-3 py-1.5 rounded-xl text-center shadow-inner">
-                                    <span className="text-[10px] uppercase font-bold text-slate-500 block leading-tight">Batch Size</span>
-                                    <span className="text-xs font-black text-slate-200 font-mono">{group.readings.length} Readings</span>
+                                <div className="flex flex-wrap items-center gap-3 shrink-0">
+                                  <div className="flex items-center divide-x divide-slate-800 text-xs font-mono tabular-nums">
+                                    <div className="pr-3">
+                                      <span className="text-slate-500 text-[11px] font-sans block">Readings</span>
+                                      <span className="font-semibold text-white">{group.readings.length}</span>
+                                    </div>
+                                    <div className="px-3">
+                                      <span className="text-slate-500 text-[11px] font-sans block">Volume</span>
+                                      <span className="font-semibold text-emerald-400">{group.totalConsumption} m³</span>
+                                    </div>
+                                    <div className="pl-3">
+                                      <span className="text-slate-500 text-[11px] font-sans block">Est. Billing</span>
+                                      <span className="font-semibold text-amber-300">₱{group.totalBill.toFixed(2)}</span>
+                                    </div>
                                   </div>
 
-                                  {/* Total Volume */}
-                                  <div className="bg-slate-900 border border-slate-800 px-3 py-1.5 rounded-xl text-center shadow-inner">
-                                    <span className="text-[10px] uppercase font-bold text-slate-500 block leading-tight">Total Volume</span>
-                                    <span className="text-xs font-black text-emerald-400 font-mono">{group.totalConsumption} m³</span>
+                                  <div className="flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleApproveReadingBatch(group.readings, group.readerName)}
+                                      className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold rounded-lg text-xs transition inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                                      title={`Approve and issue bills for all ${group.readings.length} readings submitted by ${group.readerName}`}
+                                    >
+                                      <CheckCircle className="h-3.5 w-3.5" />
+                                      <span>Approve Batch ({group.readings.length})</span>
+                                    </button>
+
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setCollapsedReaderGroups(prev => ({
+                                          ...prev,
+                                          [group.readerName]: !prev[group.readerName]
+                                        }));
+                                      }}
+                                      className="p-2 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white rounded-lg transition border border-slate-700 cursor-pointer shrink-0"
+                                      title={isCollapsed ? 'Expand Readings' : 'Collapse Readings'}
+                                    >
+                                      {isCollapsed ? <ChevronDown className="h-4 w-4" /> : <ChevronUp className="h-4 w-4" />}
+                                    </button>
                                   </div>
-
-                                  {/* Total Billing */}
-                                  <div className="bg-slate-950 border border-slate-800 px-3 py-1.5 rounded-xl text-center shadow-inner">
-                                    <span className="text-[10px] uppercase font-bold text-slate-500 block leading-tight">Batch Billing</span>
-                                    <span className="text-xs font-black text-amber-300 font-mono">₱{group.totalBill.toFixed(2)}</span>
-                                  </div>
-
-                                  {/* Approve All For This Reader Button */}
-                                  <button
-                                    type="button"
-                                    onClick={() => handleApproveReadingBatch(group.readings, group.readerName)}
-                                    className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl text-xs transition shadow-md flex items-center space-x-1.5 cursor-pointer border border-emerald-500/40"
-                                    title={`Approve and issue bills for all ${group.readings.length} readings submitted by ${group.readerName}`}
-                                  >
-                                    <CheckCircle className="h-4 w-4" />
-                                    <span>Approve & Issue ({group.readings.length})</span>
-                                  </button>
-
-                                  {/* Toggle Collapse/Expand */}
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setCollapsedReaderGroups(prev => ({
-                                        ...prev,
-                                        [group.readerName]: !prev[group.readerName]
-                                      }));
-                                    }}
-                                    className="p-2 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white rounded-xl text-xs font-bold transition border border-slate-700 cursor-pointer"
-                                    title={isCollapsed ? 'Expand Readings' : 'Collapse Readings'}
-                                  >
-                                    {isCollapsed ? <ChevronDown className="h-4 w-4" /> : <ChevronUp className="h-4 w-4" />}
-                                  </button>
                                 </div>
                               </div>
 
-                              {/* LIST OF READINGS SUBMITTED BY THIS READER */}
+                              {/* HAIRLINE-DIVIDED READING INSPECTION ROWS (Zero Card-in-Card Nesting) */}
                               {!isCollapsed && (
-                                <div className="p-4 sm:p-5 space-y-3.5 bg-slate-950/40">
+                                <div className="divide-y divide-slate-800/80">
                                   {group.readings.map((reading, pIdx) => {
                                     const totalCalculatedBill = calculateCostOf(reading, reading.classification);
                                     const isFlaggedHigh =
@@ -6731,146 +6742,111 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                                         reading.meterCondition &&
                                           reading.meterCondition.trim().toUpperCase() !== 'NORMAL'
                                       );
+                                    const isComm = reading.classification?.toLowerCase().includes('comm');
 
                                     return (
-                                      <div 
-                                        key={`reader-${group.readerName}-read-${reading.id || ''}-${reading.accountNumber || ''}-${pIdx}`} 
+                                      <div
+                                        key={`reader-${group.readerName}-read-${reading.id || ''}-${reading.accountNumber || ''}-${pIdx}`}
                                         onClick={() => setViewingReadingDetailModal(reading)}
-                                        title="Click to view complete meter reading & account details"
-                                        className={`bg-slate-900/90 border rounded-xl p-4 sm:p-5 shadow-md transition space-y-4 cursor-pointer ${
+                                        title="Click row to view complete meter reading & account details"
+                                        className={`px-5 py-4 transition cursor-pointer space-y-3 ${
                                           isFlaggedHigh
-                                            ? 'border-rose-700/75 hover:border-rose-500'
-                                            : 'border-slate-800 hover:border-blue-500/60'
+                                            ? 'bg-rose-950/15 hover:bg-rose-950/25'
+                                            : 'hover:bg-slate-800/40'
                                         }`}
                                       >
-                                        {/* Header: Account Number, Consumer Info, Route, and Coverage */}
-                                        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 pb-3 border-b border-slate-800/80">
-                                          <div className="space-y-1.5">
-                                            <div className="flex items-center gap-2.5 flex-wrap">
-                                              {/* High-visibility Account Number Badge */}
-                                              <div className="inline-flex items-center gap-1.5 bg-slate-950 text-white px-2.5 py-1 rounded-md border border-slate-800 shadow-2xs">
-                                                <span className="text-[10px] uppercase font-bold text-slate-500 tracking-wider">Account</span>
-                                                <span className="font-mono text-sm font-black text-amber-300 tracking-wide">
-                                                  {reading.accountNumber ? (reading.accountNumber.startsWith('#') ? reading.accountNumber : `#${reading.accountNumber}`) : 'Pending Account'}
-                                                </span>
-                                              </div>
-
-                                              {/* Consumer Full Name */}
-                                              <h4 className="text-base font-bold text-white">{reading.consumerName}</h4>
-
-                                              {/* Classification Tag */}
-                                              {reading.classification?.toLowerCase().includes('comm') ? (
-                                                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-black uppercase tracking-wider bg-purple-950/80 text-purple-300 border border-purple-800/80 shadow-2xs">
-                                                  <Building className="h-3.5 w-3.5 text-purple-400 shrink-0" />
-                                                  <span>COMMERCIAL</span>
-                                                </span>
-                                              ) : (
-                                                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-black uppercase tracking-wider bg-emerald-950/80 text-emerald-300 border border-emerald-800/80 shadow-2xs">
-                                                  <Home className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
-                                                  <span>{reading.classification ? reading.classification.toUpperCase() : 'RESIDENTIAL'}</span>
-                                                </span>
-                                              )}
-
-                                              {reading.meterCondition && (
-                                                <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold border ${
-                                                  reading.meterCondition.toUpperCase() === 'NORMAL'
-                                                    ? 'bg-slate-950 text-slate-300 border-slate-700'
-                                                    : 'bg-amber-950/80 text-amber-300 border-amber-700/80'
-                                                }`}>
-                                                  <Wrench className="h-3 w-3 shrink-0" />
-                                                  <span>Meter: {reading.meterCondition}</span>
-                                                </span>
-                                              )}
-
-                                              {isFlaggedHigh && (
-                                                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-black bg-rose-950/90 text-rose-300 border border-rose-700/80 shadow-2xs">
-                                                  <AlertTriangle className="h-3.5 w-3.5 text-rose-400 shrink-0" />
-                                                  <span>{reading.anomalyReason || 'High Usage / Condition Alert — Verify'}</span>
-                                                </span>
-                                              )}
-                                            </div>
-
-                                            <div className="flex items-center space-x-3 text-xs text-slate-400 flex-wrap">
-                                              <span className="flex items-center gap-1">
-                                                <MapPin className="h-3.5 w-3.5 text-slate-500 shrink-0" />
-                                                <span>{reading.route || 'Poblacion Zone 3 Route'}</span>
+                                        {/* Row Top: Consumer Identity & Unboxed Metadata */}
+                                        <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-2">
+                                          <div className="min-w-0 space-y-0.5">
+                                            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                                              <span className="font-mono tabular-nums font-semibold text-amber-300 text-xs">
+                                                {reading.accountNumber ? (reading.accountNumber.startsWith('#') ? reading.accountNumber : `#${reading.accountNumber}`) : 'Pending Account'}
                                               </span>
-                                              <span>•</span>
-                                              <span>Meter No: <strong className="font-mono text-slate-200 font-semibold">{reading.meterNumber}</strong> {reading.meterBrand ? `(${reading.meterBrand})` : ''}</span>
+                                              <span className="text-sm font-semibold text-white">
+                                                {reading.consumerName}
+                                              </span>
+                                              <span className={`text-xs font-medium ${isComm ? 'text-purple-300' : 'text-emerald-400'}`}>
+                                                · {isComm ? 'Commercial' : (reading.classification || 'Residential')}
+                                              </span>
+                                              {reading.meterCondition && reading.meterCondition.toUpperCase() !== 'NORMAL' && (
+                                                <span className="text-xs font-semibold text-amber-300">
+                                                  · Meter: {reading.meterCondition}
+                                                </span>
+                                              )}
+                                              {isFlaggedHigh && (
+                                                <span className="text-xs font-semibold text-rose-400 inline-flex items-center gap-1">
+                                                  · <AlertTriangle className="h-3 w-3 shrink-0" />
+                                                  <span>{reading.anomalyReason || 'High usage / verify reading'}</span>
+                                                </span>
+                                              )}
+                                            </div>
+                                            <div className="text-xs text-slate-400 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                                              <span>{reading.route || 'Tagoloan Service Route'}</span>
+                                              <span aria-hidden="true" className="text-slate-600">·</span>
+                                              <span>
+                                                Meter <span className="font-mono tabular-nums text-slate-200">{reading.meterNumber}</span>
+                                                {reading.meterBrand ? ` (${reading.meterBrand})` : ''}
+                                              </span>
+                                              {reading.notes && (
+                                                <>
+                                                  <span aria-hidden="true" className="text-slate-600">·</span>
+                                                  <span className="text-slate-400 truncate max-w-xs">{reading.notes}</span>
+                                                </>
+                                              )}
                                             </div>
                                           </div>
 
-                                          <div className="text-left sm:text-right text-xs text-slate-400 shrink-0">
-                                            <span className="block text-[11px] text-slate-500">Coverage Period</span>
-                                            <span className="font-semibold text-slate-200">{reading.billingPeriod || 'Current Period'}</span>
-                                            <span className="block text-[11px] text-slate-500 mt-0.5">Read Date: {reading.readingDate || reading.meterReaderDate || 'Today'}</span>
+                                          <div className="text-xs text-slate-400 sm:text-right shrink-0 whitespace-nowrap">
+                                            <span className="font-medium text-slate-200">{reading.billingPeriod || 'Current Period'}</span>
+                                            <span aria-hidden="true" className="text-slate-600 mx-1.5">·</span>
+                                            <span className="font-mono tabular-nums">{reading.readingDate || reading.meterReaderDate || 'Today'}</span>
                                           </div>
                                         </div>
 
-                                        {/* Reading Metrics: Previous (Baseline), Present (Inspection), Current Consumption, Bill */}
-                                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-slate-950 border border-slate-800/90 rounded-xl p-3.5 shadow-inner">
-                                          <div>
-                                            <span className="text-[11px] font-medium text-slate-400 block">Previous Dial (Baseline)</span>
-                                            <div className="mt-0.5 flex items-baseline space-x-1.5">
-                                              <span className="text-base font-mono tabular-nums font-bold text-slate-200">{formatOdometerReading(reading.previousReading)}</span>
-                                              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Dial</span>
+                                        {/* Row Bottom: Inline Tabular Odometer Telemetry + Single-Line Actions */}
+                                        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 pt-1">
+                                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-6 gap-y-2 text-xs">
+                                            <div>
+                                              <span className="text-[11px] text-slate-500 block">Previous Dial</span>
+                                              <span className="font-mono tabular-nums font-semibold text-slate-200 text-sm">
+                                                {formatOdometerReading(reading.previousReading)}
+                                              </span>
+                                            </div>
+                                            <div>
+                                              <span className="text-[11px] text-slate-500 block">Present Dial</span>
+                                              <span className="font-mono tabular-nums font-semibold text-sky-400 text-sm">
+                                                {formatOdometerReading(reading.presentReading ?? reading.currentReading)}
+                                              </span>
+                                            </div>
+                                            <div>
+                                              <span className="text-[11px] text-slate-500 block">Net Usage</span>
+                                              <span className="font-mono tabular-nums font-semibold text-emerald-400 text-sm">
+                                                +{reading.consumption} m³
+                                              </span>
+                                            </div>
+                                            <div>
+                                              <span className="text-[11px] text-slate-500 block">Calculated Bill</span>
+                                              <span className="font-mono tabular-nums font-bold text-amber-300 text-sm">
+                                                ₱{totalCalculatedBill.toFixed(2)}
+                                              </span>
                                             </div>
                                           </div>
 
-                                          <div>
-                                            <span className="text-[11px] font-medium text-slate-400 block">Present Dial (Inspection)</span>
-                                            <div className="mt-0.5 flex items-baseline space-x-1.5">
-                                              <span className="text-base font-mono tabular-nums font-bold text-blue-400">{formatOdometerReading(reading.presentReading ?? reading.currentReading)}</span>
-                                              <span className="text-[10px] font-bold uppercase tracking-wider text-blue-500">Dial</span>
-                                            </div>
-                                          </div>
-
-                                          <div>
-                                            <span className="text-[11px] font-medium text-slate-400 block">Current Usage (Consumption)</span>
-                                            <div className="mt-0.5 flex items-baseline space-x-1">
-                                              <span className="text-base font-mono tabular-nums font-bold text-emerald-400">+{reading.consumption}</span>
-                                              <span className="text-xs text-emerald-500">m³</span>
-                                            </div>
-                                          </div>
-
-                                          <div>
-                                            <span className="text-[11px] font-medium text-slate-400 block">Calculated Bill</span>
-                                            <div className="mt-0.5 flex items-baseline space-x-1">
-                                              <span className="text-base font-mono tabular-nums font-black text-amber-300">₱{totalCalculatedBill.toFixed(2)}</span>
-                                            </div>
-                                            <span className={`text-[10px] font-bold block mt-0.5 ${
-                                              reading.classification?.toLowerCase().includes('comm') ? 'text-purple-400' : 'text-emerald-400'
-                                            }`}>
-                                              {reading.classification?.toLowerCase().includes('comm') ? 'Commercial Tariff' : 'Residential Tariff'}
-                                            </span>
-                                          </div>
-                                        </div>
-
-                                        {/* Verification Details & Actions */}
-                                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
-                                          <div className="flex items-center space-x-3 text-xs text-slate-400 flex-wrap">
-                                            <span>Reader: <strong className="text-slate-200 font-semibold">{reading.meterReaderName || group.readerName}</strong></span>
-                                            {reading.notes && (
-                                              <>
-                                                <span>•</span>
-                                                <span className="text-slate-400 max-w-xs truncate">{reading.notes}</span>
-                                              </>
+                                          <div className="flex flex-wrap items-center gap-2 shrink-0" onClick={(e) => e.stopPropagation()}>
+                                            {reading.imageUrl && (
+                                              <button
+                                                type="button"
+                                                onClick={(e) => {
+                                                  e.stopPropagation();
+                                                  setSelectedPhotoUrl(reading.imageUrl || null);
+                                                  setSelectedPhotoAccount(reading.accountNumber);
+                                                }}
+                                                className="px-2.5 py-1.5 text-xs text-sky-400 hover:text-sky-300 hover:bg-slate-800/80 rounded-lg font-medium inline-flex items-center gap-1 transition cursor-pointer whitespace-nowrap shrink-0"
+                                              >
+                                                <Camera className="h-3.5 w-3.5" />
+                                                <span>Dial Photo</span>
+                                              </button>
                                             )}
-                                            <button
-                                              type="button"
-                                              onClick={(e) => {
-                                                e.stopPropagation();
-                                                setSelectedPhotoUrl(reading.imageUrl || 'https://images.unsplash.com/photo-1585314062340-f1a5a7c9328d?q=80&w=300&auto=format&fit=crop');
-                                                setSelectedPhotoAccount(reading.accountNumber);
-                                              }}
-                                              className="inline-flex items-center gap-1 text-xs text-sky-400 hover:text-sky-300 font-medium cursor-pointer"
-                                            >
-                                              <Camera className="h-3.5 w-3.5" />
-                                              <span>View Dial Photo</span>
-                                            </button>
-                                          </div>
-
-                                          <div className="flex items-center space-x-2 shrink-0" onClick={(e) => e.stopPropagation()}>
                                             {reading.status !== 'flagged_abnormal' && (
                                               <button
                                                 type="button"
@@ -6878,7 +6854,7 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                                                   e.stopPropagation();
                                                   handleVerifyReading(reading.id, 'flagged_abnormal');
                                                 }}
-                                                className="px-3 py-2 bg-amber-950/70 hover:bg-amber-900/70 text-amber-300 font-bold rounded-lg text-xs transition border border-amber-800/70 cursor-pointer"
+                                                className="px-3 py-1.5 bg-slate-950 hover:bg-amber-950/60 text-amber-300 font-semibold rounded-lg text-xs transition border border-amber-800/60 cursor-pointer whitespace-nowrap shrink-0"
                                                 title="Flag reading and notify Mobile Field Officer for re-inspection"
                                               >
                                                 Re-inspect
@@ -6890,7 +6866,7 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                                                 e.stopPropagation();
                                                 openCreateBillModal(reading.accountNumber, reading);
                                               }}
-                                              className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold rounded-lg text-xs transition border border-slate-700 cursor-pointer"
+                                              className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold rounded-lg text-xs transition border border-slate-700 cursor-pointer whitespace-nowrap shrink-0"
                                               title="Review or adjust Previous/Present readings before issuing bill"
                                             >
                                               Review Indices
@@ -6901,10 +6877,10 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                                                 e.stopPropagation();
                                                 handleApproveReadingBatch([reading]);
                                               }}
-                                              className="w-full sm:w-auto px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-lg text-xs transition shadow-md flex items-center justify-center space-x-1.5 cursor-pointer border border-emerald-500/30"
+                                              className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold rounded-lg text-xs transition inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
                                             >
-                                              <CheckCircle className="h-4 w-4" />
-                                              <span>Approve & Issue Bill</span>
+                                              <CheckCircle className="h-3.5 w-3.5" />
+                                              <span>Approve &amp; Issue</span>
                                             </button>
                                           </div>
                                         </div>
@@ -6930,7 +6906,6 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                       .filter(r => r.status !== 'pending' && r.status !== 'flagged_abnormal')
                       .sort(compareReadingsCanonical);
 
-                    // Build canonical reader profiles keyed cleanly (so 'MARCO POLO' & 'Marco Polo' unify)
                     type ReaderHistoryBucket = {
                       key: string;
                       readerName: string;
@@ -6996,7 +6971,6 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                       return created;
                     };
 
-                    // Distribute all approval history readings into their Reader bucket (only readers with readings are included)
                     allHistoryItems.forEach((r) => {
                       const rawReaderName = (r.meterReaderName && r.meterReaderName.trim()) ? r.meterReaderName.trim() : 'Field Reader';
                       const matchedOfficer = findMatchingOfficer(rawReaderName, (r as any).meterReaderId);
@@ -7007,7 +6981,6 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                       bucket.readings.push(r);
                     });
 
-                    // Finalize stats & assigned consumers been read for each reader
                     const consumerByAccount = new Map<string, Consumer>();
                     consumers.forEach((c) => {
                       const acc = (c.accountNumber || '').replace(/^#/, '').trim().toUpperCase();
@@ -7063,7 +7036,6 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
 
                       bucket.uniqueConsumersRead = Array.from(consMap.values());
 
-                      // Count consumers assigned to this reader's routes/barangays
                       if (bucket.assignedRoutes.length > 0) {
                         const matchedRouteConsumers = consumers.filter((c) => {
                           if (!c.accountNumber || c.accountNumber.toUpperCase().startsWith('PENDING')) return false;
@@ -7133,10 +7105,10 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
 
                       return (
                         <div className="space-y-4 animate-fade-in">
-                          {/* Selected Reader Header Card & Back Navigation */}
-                          <div className="bg-slate-900 border border-blue-500/40 rounded-2xl p-5 shadow-xl space-y-4">
-                            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-                              <div className="flex items-start sm:items-center gap-3.5">
+                          {/* Selected Reader Unified Summary Surface */}
+                          <div className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
+                            <div className="p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                              <div className="flex items-start sm:items-center gap-3 min-w-0">
                                 <button
                                   type="button"
                                   onClick={() => {
@@ -7145,42 +7117,46 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                                     setHistoryStatusFilter('all');
                                     setApprovalHistoryPage(1);
                                   }}
-                                  className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white rounded-xl text-xs font-bold border border-slate-700 transition flex items-center gap-1.5 cursor-pointer shrink-0"
+                                  className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white rounded-lg text-xs font-semibold border border-slate-700 transition inline-flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap"
                                   id="history-back-to-readers-btn"
                                 >
-                                  <ArrowLeft className="h-4 w-4" />
-                                  <span>Back to Readers</span>
+                                  <ArrowLeft className="h-3.5 w-3.5" />
+                                  <span>Readers</span>
                                 </button>
 
-                                <div className="h-11 w-11 rounded-2xl bg-blue-600 text-white font-black text-sm flex items-center justify-center shrink-0 shadow-md">
+                                <div className="h-10 w-10 rounded-lg bg-blue-600 text-white font-bold text-xs flex items-center justify-center shrink-0">
                                   {readerInitials}
                                 </div>
 
                                 <div className="min-w-0">
-                                  <div className="flex items-center gap-2 flex-wrap">
-                                    <h4 className="text-base sm:text-lg font-black text-white tracking-tight">
+                                  <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                                    <h4 className="text-base font-bold text-white tracking-tight">
                                       {selectedReaderBucket.readerName}
                                     </h4>
                                     {selectedReaderBucket.readerObj?.employeeId && (
-                                      <span className="px-2 py-0.5 rounded-md bg-slate-950 border border-slate-700 text-sky-400 font-mono text-[10px] font-bold">
+                                      <span className="font-mono tabular-nums text-xs text-sky-400">
                                         {selectedReaderBucket.readerObj.employeeId}
                                       </span>
                                     )}
-                                    <span className="px-2.5 py-0.5 rounded-full bg-emerald-950/80 border border-emerald-700/60 text-emerald-300 text-[10px] font-black uppercase tracking-wider">
-                                      Assigned Consumers Read: {selectedReaderBucket.uniqueConsumersRead.length}
+                                    <span className="text-xs font-medium text-emerald-400">
+                                      · {selectedReaderBucket.uniqueConsumersRead.length} consumers read
                                     </span>
                                   </div>
-                                  <div className="flex items-center gap-2 text-xs text-slate-400 mt-1 flex-wrap">
-                                    <MapPin className="h-3.5 w-3.5 text-sky-400 shrink-0" />
-                                    <span className="text-slate-300 font-medium">
+                                  <div className="text-xs text-slate-400 mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                                    <span>
                                       {selectedReaderBucket.assignedRoutes.length > 0
                                         ? selectedReaderBucket.assignedRoutes.join(', ')
                                         : 'All Assigned Field Routes'}
                                     </span>
                                     {selectedReaderBucket.latestReadDate && (
                                       <>
-                                        <span>•</span>
-                                        <span>Latest Read: <strong className="text-amber-300 font-mono">{selectedReaderBucket.latestReadDate}</strong></span>
+                                        <span aria-hidden="true" className="text-slate-600">·</span>
+                                        <span>
+                                          Latest read{' '}
+                                          <span className="font-mono tabular-nums text-slate-200">
+                                            {selectedReaderBucket.latestReadDate}
+                                          </span>
+                                        </span>
                                       </>
                                     )}
                                   </div>
@@ -7197,172 +7173,157 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                                   const safeFileReader = selectedReaderBucket.readerName.toLowerCase().replace(/[^a-z0-9]+/g, '_');
                                   exportToCsv(`twd_reader_history_${safeFileReader}.csv`, headers, rows);
                                 }}
-                                className="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs flex items-center justify-center space-x-2 transition shadow-sm border border-blue-700 shrink-0 cursor-pointer"
+                                className="px-3.5 py-2 bg-blue-600 hover:bg-blue-500 text-white font-semibold rounded-lg text-xs inline-flex items-center justify-center gap-1.5 transition shrink-0 cursor-pointer whitespace-nowrap"
                               >
-                                <Download className="h-4 w-4 text-white" />
-                                <span>Export Reader History CSV</span>
+                                <Download className="h-3.5 w-3.5" />
+                                <span>Export CSV</span>
                               </button>
                             </div>
 
-                            {/* Reader KPI Strip */}
-                            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 pt-2 border-t border-slate-800/80">
-                              <div className="bg-slate-950 border border-slate-800 rounded-xl p-3">
-                                <span className="text-[10px] font-bold uppercase text-slate-400 block">Consumers Read</span>
-                                <span className="text-base font-black font-mono text-sky-400 mt-0.5 block">
+                            {/* Hairline-Divided 5-Column Reader KPI Strip */}
+                            <div className="border-t border-slate-800 grid grid-cols-2 sm:grid-cols-5 divide-y sm:divide-y-0 sm:divide-x divide-slate-800">
+                              <div className="px-4 py-3">
+                                <span className="text-xs text-slate-400 block">Consumers Read</span>
+                                <span className="text-base font-bold font-mono tabular-nums text-sky-400 mt-0.5 block">
                                   {selectedReaderBucket.uniqueConsumersRead.length}
                                   {selectedReaderBucket.totalAssignedRouteConsumers > selectedReaderBucket.uniqueConsumersRead.length && (
-                                    <span className="text-[11px] font-semibold text-slate-500 ml-1">
-                                      / {selectedReaderBucket.totalAssignedRouteConsumers} assigned
+                                    <span className="text-xs font-normal text-slate-500 ml-1">
+                                      / {selectedReaderBucket.totalAssignedRouteConsumers}
                                     </span>
                                   )}
                                 </span>
                               </div>
-                              <div className="bg-slate-950 border border-slate-800 rounded-xl p-3">
-                                <span className="text-[10px] font-bold uppercase text-slate-400 block">Total Readings</span>
-                                <span className="text-base font-black font-mono text-white mt-0.5 block">
+                              <div className="px-4 py-3">
+                                <span className="text-xs text-slate-400 block">Total Readings</span>
+                                <span className="text-base font-bold font-mono tabular-nums text-white mt-0.5 block">
                                   {selectedReaderBucket.readings.length}
                                 </span>
                               </div>
-                              <div className="bg-slate-950 border border-slate-800 rounded-xl p-3">
-                                <span className="text-[10px] font-bold uppercase text-slate-400 block">Verified / Approved</span>
-                                <span className="text-base font-black font-mono text-emerald-400 mt-0.5 block">
+                              <div className="px-4 py-3">
+                                <span className="text-xs text-slate-400 block">Verified</span>
+                                <span className="text-base font-bold font-mono tabular-nums text-emerald-400 mt-0.5 block">
                                   {selectedReaderBucket.verifiedCount}
                                   {selectedReaderBucket.correctedCount > 0 && (
-                                    <span className="text-[11px] text-amber-300 ml-1.5">({selectedReaderBucket.correctedCount} edited)</span>
+                                    <span className="text-xs font-normal text-amber-300 ml-1">({selectedReaderBucket.correctedCount} edited)</span>
                                   )}
                                 </span>
                               </div>
-                              <div className="bg-slate-950 border border-slate-800 rounded-xl p-3">
-                                <span className="text-[10px] font-bold uppercase text-slate-400 block">Volume Read</span>
-                                <span className="text-base font-black font-mono text-cyan-400 mt-0.5 block">
+                              <div className="px-4 py-3">
+                                <span className="text-xs text-slate-400 block">Volume Read</span>
+                                <span className="text-base font-bold font-mono tabular-nums text-cyan-400 mt-0.5 block">
                                   {selectedReaderBucket.totalConsumption} m³
                                 </span>
                               </div>
-                              <div className="bg-slate-950 border border-slate-800 rounded-xl p-3">
-                                <span className="text-[10px] font-bold uppercase text-slate-400 block">Total Billed</span>
-                                <span className="text-base font-black font-mono text-amber-300 mt-0.5 block">
+                              <div className="px-4 py-3 col-span-2 sm:col-span-1">
+                                <span className="text-xs text-slate-400 block">Total Billed</span>
+                                <span className="text-base font-bold font-mono tabular-nums text-amber-300 mt-0.5 block">
                                   ₱{selectedReaderBucket.totalBill.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                 </span>
                               </div>
                             </div>
-                          </div>
 
-                          {/* Assigned Consumers Been Read - Quick Filter Chips */}
-                          {selectedReaderBucket.uniqueConsumersRead.length > 0 && (
-                            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-2.5 shadow-md">
-                              <div className="flex items-center justify-between gap-2 flex-wrap">
-                                <h5 className="text-xs font-black uppercase tracking-wider text-slate-300 flex items-center gap-2">
-                                  <Users className="h-3.5 w-3.5 text-sky-400" />
-                                  <span>Assigned Consumers Read by {selectedReaderBucket.readerName} ({selectedReaderBucket.uniqueConsumersRead.length})</span>
-                                </h5>
-                                {approvalHistorySearch.trim() && (
-                                  <button
-                                    type="button"
-                                    onClick={() => setApprovalHistorySearch('')}
-                                    className="text-[11px] font-bold text-blue-400 hover:text-blue-300 cursor-pointer"
-                                  >
-                                    Show all consumers read
-                                  </button>
-                                )}
-                              </div>
-                              <div className="flex flex-wrap gap-2 max-h-36 overflow-y-auto pr-1">
-                                {selectedReaderBucket.uniqueConsumersRead.map((uc, ucIdx) => {
-                                  const isHighlighted = approvalHistorySearch.trim().toLowerCase() === uc.accountNumber.toLowerCase();
-                                  return (
+                            {/* Quick Consumer Filter Row */}
+                            {selectedReaderBucket.uniqueConsumersRead.length > 0 && (
+                              <div className="border-t border-slate-800 bg-slate-950/50 px-4 py-3 space-y-2">
+                                <div className="flex items-center justify-between gap-2 text-xs">
+                                  <span className="font-medium text-slate-400">
+                                    Filter by consumer read ({selectedReaderBucket.uniqueConsumersRead.length})
+                                  </span>
+                                  {approvalHistorySearch.trim() && (
                                     <button
-                                      key={`reader-cons-chip-${uc.accountNumber}-${ucIdx}`}
                                       type="button"
-                                      onClick={() => {
-                                        setApprovalHistorySearch(isHighlighted ? '' : uc.accountNumber);
-                                      }}
-                                      title={`Filter readings for ${uc.consumerName} (#${uc.accountNumber})`}
-                                      className={`px-3 py-1.5 rounded-xl border text-left text-xs transition cursor-pointer flex items-center gap-2 ${
-                                        isHighlighted
-                                          ? 'bg-blue-600/30 border-blue-400 text-white shadow-sm'
-                                          : 'bg-slate-950 border-slate-800 hover:border-blue-500/60 text-slate-200'
-                                      }`}
+                                      onClick={() => setApprovalHistorySearch('')}
+                                      className="text-xs font-semibold text-sky-400 hover:text-sky-300 cursor-pointer"
                                     >
-                                      <span className="font-mono font-black text-sky-400 text-[11px]">#{uc.accountNumber}</span>
-                                      <span className="font-bold truncate max-w-[160px]">{uc.consumerName}</span>
-                                      <span className="px-1.5 py-0.5 rounded bg-emerald-950/80 border border-emerald-800/70 text-emerald-300 font-mono text-[10px] font-bold">
-                                        {uc.latestReading.consumption} m³
-                                      </span>
-                                      {uc.readingsCount > 1 && (
-                                        <span className="text-[10px] text-slate-400 font-mono">({uc.readingsCount}x)</span>
-                                      )}
+                                      Show all
                                     </button>
-                                  );
-                                })}
+                                  )}
+                                </div>
+                                <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
+                                  {selectedReaderBucket.uniqueConsumersRead.map((uc, ucIdx) => {
+                                    const isHighlighted = approvalHistorySearch.trim().toLowerCase() === uc.accountNumber.toLowerCase();
+                                    return (
+                                      <button
+                                        key={`reader-cons-chip-${uc.accountNumber}-${ucIdx}`}
+                                        type="button"
+                                        onClick={() => {
+                                          setApprovalHistorySearch(isHighlighted ? '' : uc.accountNumber);
+                                        }}
+                                        title={`Filter readings for ${uc.consumerName} (#${uc.accountNumber})`}
+                                        className={`px-2.5 py-1 rounded-lg border text-xs transition cursor-pointer inline-flex items-center gap-1.5 ${
+                                          isHighlighted
+                                            ? 'bg-blue-600/25 border-blue-500 text-white'
+                                            : 'bg-slate-900 border-slate-800 hover:border-slate-700 text-slate-300'
+                                        }`}
+                                      >
+                                        <span className="font-mono tabular-nums font-semibold text-sky-400">#{uc.accountNumber}</span>
+                                        <span className="truncate max-w-[140px]">{uc.consumerName}</span>
+                                        <span className="font-mono tabular-nums text-[11px] text-emerald-400">{uc.latestReading.consumption} m³</span>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
                               </div>
-                            </div>
-                          )}
-
-                          {/* Search & Status Filter inside Reader History */}
-                          <div className="flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-3">
-                            <div className="flex-1 sm:max-w-lg">
-                              <SmartSearchBar
-                                variant="dark"
-                                value={approvalHistorySearch}
-                                onChange={setApprovalHistorySearch}
-                                resultCount={readerHistoryFiltered.length}
-                                totalCount={selectedReaderBucket.readings.length}
-                                placeholder={`Search ${selectedReaderBucket.readerName}'s read consumers by account #, name, meter #, dial, or period...`}
-                                id="admin-approvals-reader-history-smart-search"
-                              />
-                            </div>
-
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              {([
-                                { id: 'all', label: 'All' },
-                                { id: 'verified', label: 'Verified' },
-                                { id: 'corrected', label: 'Corrected' },
-                                { id: 'rejected', label: 'Rejected' },
-                              ] as const).map(st => (
-                                <button
-                                  key={st.id}
-                                  type="button"
-                                  onClick={() => setHistoryStatusFilter(st.id)}
-                                  className={`px-3 py-2 rounded-xl text-xs font-bold transition cursor-pointer border ${
-                                    historyStatusFilter === st.id
-                                      ? 'bg-blue-600 text-white border-blue-500'
-                                      : 'bg-slate-900 text-slate-300 border-slate-800 hover:bg-slate-800'
-                                  }`}
-                                >
-                                  {st.label}
-                                </button>
-                              ))}
-                            </div>
+                            )}
                           </div>
 
-                          {/* Assigned Consumers Read Table */}
-                          <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
+                          {/* Unified Search + Filter + Reader History Table */}
+                          <div className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
+                            <div className="p-4 border-b border-slate-800 flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-3">
+                              <div className="flex-1 sm:max-w-lg">
+                                <SmartSearchBar
+                                  variant="dark"
+                                  value={approvalHistorySearch}
+                                  onChange={setApprovalHistorySearch}
+                                  resultCount={readerHistoryFiltered.length}
+                                  totalCount={selectedReaderBucket.readings.length}
+                                  placeholder={`Search ${selectedReaderBucket.readerName}'s readings by account #, name, meter #, dial, or period...`}
+                                  id="admin-approvals-reader-history-smart-search"
+                                />
+                              </div>
+
+                              <div className="flex items-center gap-1 shrink-0">
+                                {([
+                                  { id: 'all', label: 'All' },
+                                  { id: 'verified', label: 'Verified' },
+                                  { id: 'corrected', label: 'Corrected' },
+                                  { id: 'rejected', label: 'Rejected' },
+                                ] as const).map(st => (
+                                  <button
+                                    key={st.id}
+                                    type="button"
+                                    onClick={() => setHistoryStatusFilter(st.id)}
+                                    className={`px-3 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer whitespace-nowrap ${
+                                      historyStatusFilter === st.id
+                                        ? 'bg-blue-600 text-white'
+                                        : 'text-slate-400 hover:text-white hover:bg-slate-800'
+                                    }`}
+                                  >
+                                    {st.label}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+
                             <div className="overflow-x-auto">
                               <table className="w-full text-xs text-left border-collapse">
-                                <thead className="bg-slate-950 text-slate-300 font-bold uppercase text-[10px] tracking-wider border-b border-slate-800">
+                                <thead className="bg-slate-950/75 text-slate-400 font-semibold border-b border-slate-800">
                                   <tr>
-                                    <th className="px-3.5 py-3 whitespace-nowrap">Tx ID</th>
-                                    <th className="px-3.5 py-3 whitespace-nowrap">Read Date</th>
-                                    <th className="px-3.5 py-3 whitespace-nowrap">Billing Period</th>
-                                    <th className="px-3.5 py-3 min-w-[160px]">Assigned Consumer Read</th>
-                                    <th className="px-3.5 py-3 whitespace-nowrap">Meter Tag #</th>
-                                    <th className="px-3.5 py-3 whitespace-nowrap">Odometer Dial (Prev → Curr)</th>
-                                    <th className="px-3.5 py-3 whitespace-nowrap">Usage & Bill</th>
-                                    <th className="px-3.5 py-3 whitespace-nowrap">Status</th>
-                                    <th className="px-3.5 py-3 min-w-[160px]">Route & Audit Notes</th>
+                                    <th className="px-4 py-3 whitespace-nowrap">Read Date &amp; Tx</th>
+                                    <th className="px-4 py-3 whitespace-nowrap">Period</th>
+                                    <th className="px-4 py-3 min-w-[175px]">Consumer</th>
+                                    <th className="px-4 py-3 whitespace-nowrap">Meter Tag #</th>
+                                    <th className="px-4 py-3 whitespace-nowrap">Dial (Prev → Curr)</th>
+                                    <th className="px-4 py-3 text-right whitespace-nowrap">Usage &amp; Bill</th>
+                                    <th className="px-4 py-3 whitespace-nowrap">Status</th>
+                                    <th className="px-4 py-3 min-w-[165px]">Route &amp; Notes</th>
                                   </tr>
                                 </thead>
-                                <tbody className="divide-y divide-slate-800/80 text-slate-200 bg-slate-900">
+                                <tbody className="divide-y divide-slate-800/75 text-slate-200">
                                   {readerHistoryFiltered.length === 0 ? (
                                     <tr>
-                                      <td colSpan={9} className="px-6 py-12 text-center text-slate-400">
-                                        <div className="space-y-1">
-                                          <p className="text-xs font-bold text-slate-300">No consumer readings recorded for {selectedReaderBucket.readerName}</p>
-                                          <p className="text-[11px] text-slate-500">
-                                            {approvalHistorySearch || historyStatusFilter !== 'all'
-                                              ? 'Try clearing your search or status filter.'
-                                              : 'Once readings submitted by this reader are approved or processed, their assigned consumers will appear here.'}
-                                          </p>
-                                        </div>
+                                      <td colSpan={8} className="px-6 py-12 text-center text-slate-400">
+                                        No consumer readings match your search or status filter.
                                       </td>
                                     </tr>
                                   ) : (
@@ -7377,72 +7338,64 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                                           key={`reader-hist-read-${r.id || `${r.accountNumber}-${hIdx}`}`}
                                           onClick={() => setViewingReadingDetailModal(r)}
                                           title="Click row to view complete meter reading, dial photo & verification details"
-                                          className="hover:bg-slate-800/70 transition cursor-pointer"
+                                          className="hover:bg-slate-800/45 transition cursor-pointer"
                                         >
-                                          <td className="px-3.5 py-3 font-mono font-bold text-slate-400 text-[11px] whitespace-nowrap">
-                                            {r.id}
-                                          </td>
-                                          <td className="px-3.5 py-3 whitespace-nowrap">
-                                            <span className="inline-flex items-center gap-1 font-bold text-amber-300 bg-amber-950/60 border border-amber-800/70 px-2 py-0.5 rounded text-[11px]">
-                                              📅 {r.readingDate || r.meterReaderDate || 'Recent'}
-                                            </span>
-                                          </td>
-                                          <td className="px-3.5 py-3 font-bold text-slate-200 whitespace-nowrap">
-                                            {r.billingPeriod || 'Current Period'}
-                                          </td>
-                                          <td className="px-3.5 py-3 space-y-1 min-w-[160px]">
-                                            <span className="font-bold text-white block leading-tight">{r.consumerName}</span>
-                                            <div className="flex items-center gap-1.5 flex-wrap">
-                                              <span className="font-mono text-sky-400 text-xs font-black bg-slate-950 px-1.5 py-0.5 rounded border border-slate-800 inline-block">
-                                                {r.accountNumber ? (r.accountNumber.startsWith('#') ? r.accountNumber : `#${r.accountNumber}`) : 'Pending Acct'}
-                                              </span>
-                                              {r.classification?.toLowerCase().includes('comm') ? (
-                                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-black uppercase tracking-wider bg-purple-950/80 text-purple-300 border border-purple-800/80">
-                                                  <Building className="h-2.5 w-2.5 text-purple-400 shrink-0" />
-                                                  <span>COMMERCIAL</span>
-                                                </span>
-                                              ) : (
-                                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-black uppercase tracking-wider bg-emerald-950/80 text-emerald-300 border border-emerald-800/80">
-                                                  <Home className="h-2.5 w-2.5 text-emerald-400 shrink-0" />
-                                                  <span>RESIDENTIAL</span>
-                                                </span>
-                                              )}
+                                          <td className="px-4 py-3 whitespace-nowrap align-top">
+                                            <div className="font-mono tabular-nums font-medium text-slate-200">
+                                              {r.readingDate || r.meterReaderDate || 'Recent'}
+                                            </div>
+                                            <div className="font-mono tabular-nums text-[11px] text-slate-500">
+                                              {r.id}
                                             </div>
                                           </td>
-                                          <td className="px-3.5 py-3 font-mono text-slate-200 font-bold whitespace-nowrap">
+                                          <td className="px-4 py-3 font-medium text-slate-200 whitespace-nowrap align-top">
+                                            {r.billingPeriod || 'Current Period'}
+                                          </td>
+                                          <td className="px-4 py-3 align-top">
+                                            <div className="font-semibold text-white">{r.consumerName}</div>
+                                            <div className="text-[11px] text-slate-400 mt-0.5">
+                                              <span className="font-mono tabular-nums text-sky-400">
+                                                {r.accountNumber ? (r.accountNumber.startsWith('#') ? r.accountNumber : `#${r.accountNumber}`) : 'Pending'}
+                                              </span>
+                                              <span>
+                                                {' '}· {r.classification?.toLowerCase().includes('comm') ? 'Commercial' : 'Residential'}
+                                              </span>
+                                            </div>
+                                          </td>
+                                          <td className="px-4 py-3 font-mono tabular-nums text-slate-200 font-medium whitespace-nowrap align-top">
                                             {r.meterNumber}
                                           </td>
-                                          <td className="px-3.5 py-3 font-mono tabular-nums whitespace-nowrap">
+                                          <td className="px-4 py-3 font-mono tabular-nums whitespace-nowrap align-top">
                                             <span className="text-slate-400">{formatOdometerReading(r.previousReading)}</span>
-                                            <span className="text-slate-500 mx-1">→</span>
-                                            <span className="font-bold text-white">{formatOdometerReading(r.presentReading ?? r.currentReading)}</span>
+                                            <span className="text-slate-600 mx-1">→</span>
+                                            <span className="font-semibold text-white">{formatOdometerReading(r.presentReading ?? r.currentReading)}</span>
                                           </td>
-                                          <td className="px-3.5 py-3 space-y-0.5 whitespace-nowrap">
-                                            <span className="font-mono font-bold text-emerald-400 block">{r.consumption} m³</span>
-                                            <span className="font-mono font-black text-white text-xs">₱{totalBill.toFixed(2)}</span>
+                                          <td className="px-4 py-3 text-right whitespace-nowrap align-top font-mono tabular-nums">
+                                            <div className="font-semibold text-white">₱{totalBill.toFixed(2)}</div>
+                                            <div className="text-[11px] text-emerald-400">{r.consumption} m³</div>
                                           </td>
-                                          <td className="px-3.5 py-3 whitespace-nowrap">
-                                            <span className={`px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider ${
-                                              isRejected
-                                                ? 'bg-rose-950/80 text-rose-300 border border-rose-800/80'
-                                                : isCorrected
-                                                ? 'bg-amber-950/80 text-amber-300 border border-amber-800/80'
-                                                : r.status === 'verified'
-                                                ? 'bg-emerald-950/80 text-emerald-300 border border-emerald-800/80'
-                                                : 'bg-rose-950/80 text-rose-300 border border-rose-800/80'
-                                            }`}>
-                                              {isRejected ? 'REJECTED' : isCorrected ? 'CORRECTED' : r.status.toUpperCase()}
+                                          <td className="px-4 py-3 whitespace-nowrap align-top">
+                                            <span
+                                              className={`font-semibold ${
+                                                isRejected
+                                                  ? 'text-rose-400'
+                                                  : isCorrected
+                                                  ? 'text-amber-300'
+                                                  : r.status === 'verified'
+                                                  ? 'text-emerald-400'
+                                                  : 'text-rose-400'
+                                              }`}
+                                            >
+                                              {isRejected ? 'Rejected' : isCorrected ? 'Corrected' : r.status === 'verified' ? 'Verified' : r.status}
                                             </span>
                                           </td>
-                                          <td className="px-3.5 py-3 max-w-xs space-y-1 min-w-[160px]">
-                                            <p className="text-[11px] text-sky-300 font-semibold truncate">
+                                          <td className="px-4 py-3 max-w-xs align-top">
+                                            <div className="text-slate-300 truncate">
                                               {r.route || linkedCon?.barangay || 'Assigned Route'}
-                                            </p>
-                                            {r.notes ? (
-                                              <p className="text-[11px] text-slate-300 truncate">{r.notes}</p>
-                                            ) : (
-                                              <span className="text-[11px] text-slate-500 font-medium">Verified & Auto-Billed</span>
-                                            )}
+                                            </div>
+                                            <div className="text-[11px] text-slate-500 truncate mt-0.5">
+                                              {r.notes || 'Verified & auto-billed'}
+                                            </div>
                                           </td>
                                         </tr>
                                       );
@@ -7463,7 +7416,7 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                       );
                     }
 
-                    // VIEW 2: FLAT FULL AUDIT TABLE (optional toggle)
+                    // VIEW 2: FLAT FULL AUDIT TABLE
                     if (historyShowAllFlatTable) {
                       const filteredHistory = allHistoryItems.filter(r =>
                         smartMatch(approvalHistorySearch, [
@@ -7484,8 +7437,8 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                       const paginatedHistory = filteredHistory.slice((safeApprovalHistoryPage - 1) * 10, safeApprovalHistoryPage * 10);
 
                       return (
-                        <>
-                          <div className="flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-3">
+                        <div className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
+                          <div className="p-4 border-b border-slate-800 flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-3">
                             <div className="flex items-center gap-2.5 flex-1">
                               <button
                                 type="button"
@@ -7493,9 +7446,9 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                                   setHistoryShowAllFlatTable(false);
                                   setSelectedHistoryReaderKey(null);
                                 }}
-                                className="px-3.5 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white rounded-xl text-xs font-bold border border-slate-700 transition flex items-center gap-1.5 cursor-pointer shrink-0"
+                                className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white rounded-lg text-xs font-semibold border border-slate-700 transition inline-flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap"
                               >
-                                <ArrowLeft className="h-4 w-4" />
+                                <ArrowLeft className="h-3.5 w-3.5" />
                                 <span>Readers View</span>
                               </button>
                               <div className="flex-1 sm:max-w-lg">
@@ -7505,13 +7458,14 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                                   onChange={setApprovalHistorySearch}
                                   resultCount={filteredHistory.length}
                                   totalCount={allHistoryItems.length}
-                                  placeholder="Smart search history by Tx ID, account #, consumer name, meter #, 5-digit dial, reader, or notes..."
+                                  placeholder="Search history by Tx ID, account #, consumer, meter #, dial, reader, or notes..."
                                   id="admin-approvals-history-smart-search"
                                 />
                               </div>
                             </div>
 
                             <button
+                              type="button"
                               onClick={() => {
                                 const headers = ['Tx ID', 'Billing Period', 'Account Number', 'Consumer Name', 'Meter Tag #', 'Prev Dial (00000-99999)', 'Curr Dial (00000-99999)', 'Consumption (m3)', 'Status', 'Reader Staff', 'Notes'];
                                 const rows = filteredHistory.map(r => [
@@ -7519,142 +7473,119 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                                 ]);
                                 exportToCsv('twd_approval_history_audit_export.csv', headers, rows);
                               }}
-                              className="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs flex items-center justify-center space-x-2 transition shadow-sm border border-blue-700 shrink-0 cursor-pointer"
+                              className="px-3.5 py-2 bg-blue-600 hover:bg-blue-500 text-white font-semibold rounded-lg text-xs inline-flex items-center justify-center gap-1.5 transition shrink-0 cursor-pointer whitespace-nowrap"
                             >
-                              <Download className="h-4 w-4 text-white" />
-                              <span className="text-white font-bold tracking-wide">Export Approval History CSV</span>
+                              <Download className="h-3.5 w-3.5" />
+                              <span>Export CSV</span>
                             </button>
                           </div>
 
-                          <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
-                            <div className="overflow-x-auto">
-                              <table className="w-full text-xs text-left border-collapse">
-                                <thead className="bg-slate-950 text-slate-300 font-bold uppercase text-[10px] tracking-wider border-b border-slate-800">
+                          <div className="overflow-x-auto">
+                            <table className="w-full text-xs text-left border-collapse">
+                              <thead className="bg-slate-950/75 text-slate-400 font-semibold border-b border-slate-800">
+                                <tr>
+                                  <th className="px-4 py-3 whitespace-nowrap">Read Date &amp; Tx</th>
+                                  <th className="px-4 py-3 whitespace-nowrap">Period</th>
+                                  <th className="px-4 py-3 min-w-[165px]">Consumer</th>
+                                  <th className="px-4 py-3 whitespace-nowrap">Meter Tag #</th>
+                                  <th className="px-4 py-3 whitespace-nowrap">Dial (Prev → Curr)</th>
+                                  <th className="px-4 py-3 text-right whitespace-nowrap">Usage &amp; Bill</th>
+                                  <th className="px-4 py-3 whitespace-nowrap">Status</th>
+                                  <th className="px-4 py-3 min-w-[170px]">Reader &amp; Audit Notes</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-slate-800/75 text-slate-200">
+                                {filteredHistory.length === 0 ? (
                                   <tr>
-                                    <th className="px-3.5 py-3 whitespace-nowrap">Tx ID</th>
-                                    <th className="px-3.5 py-3 whitespace-nowrap">Read Date</th>
-                                    <th className="px-3.5 py-3 whitespace-nowrap">Billing Period</th>
-                                    <th className="px-3.5 py-3 min-w-[140px]">Account & Consumer</th>
-                                    <th className="px-3.5 py-3 whitespace-nowrap">Meter Tag #</th>
-                                    <th className="px-3.5 py-3 whitespace-nowrap">Odometer Dial (Prev → Curr)</th>
-                                    <th className="px-3.5 py-3 whitespace-nowrap">Usage & Bill</th>
-                                    <th className="px-3.5 py-3 whitespace-nowrap">Status</th>
-                                    <th className="px-3.5 py-3 min-w-[160px]">Audit Notes & Reader</th>
+                                    <td colSpan={8} className="px-6 py-12 text-center text-slate-400">
+                                      No verified or rejected meter reading records match your filter.
+                                    </td>
                                   </tr>
-                                </thead>
-                                <tbody className="divide-y divide-slate-800/80 text-slate-200 bg-slate-900">
-                                  {filteredHistory.length === 0 ? (
-                                    <tr>
-                                      <td colSpan={9} className="px-6 py-12 text-center text-slate-400">
-                                        <div className="space-y-1">
-                                          <p className="text-xs font-bold text-slate-300">No approval history found</p>
-                                          <p className="text-[11px] text-slate-500">No verified or rejected meter reading transactions match your filter.</p>
-                                        </div>
-                                      </td>
-                                    </tr>
-                                  ) : (
-                                    paginatedHistory.map((r, hIdx) => {
-                                      const totalBill = calculateCostOf(r, r.classification);
-                                      const isCorrected = r.notes && r.notes.includes('CORRECTED');
-                                      const isRejected = r.status === ('rejected' as any) || (r.notes && r.notes.includes('REJECTED'));
+                                ) : (
+                                  paginatedHistory.map((r, hIdx) => {
+                                    const totalBill = calculateCostOf(r, r.classification);
+                                    const isCorrected = r.notes && r.notes.includes('CORRECTED');
+                                    const isRejected = r.status === ('rejected' as any) || (r.notes && r.notes.includes('REJECTED'));
 
-                                      return (
-                                        <tr
-                                          key={`hist-read-${r.id || `${r.accountNumber}-${hIdx}`}`}
-                                          onClick={() => setViewingReadingDetailModal(r)}
-                                          title="Click row to view complete meter reading & verification details"
-                                          className="hover:bg-slate-800/70 transition cursor-pointer"
-                                        >
-                                          <td className="px-3.5 py-3 font-mono font-bold text-slate-400 text-[11px] whitespace-nowrap">
+                                    return (
+                                      <tr
+                                        key={`hist-read-${r.id || `${r.accountNumber}-${hIdx}`}`}
+                                        onClick={() => setViewingReadingDetailModal(r)}
+                                        title="Click row to view complete meter reading & verification details"
+                                        className="hover:bg-slate-800/45 transition cursor-pointer"
+                                      >
+                                        <td className="px-4 py-3 whitespace-nowrap align-top">
+                                          <div className="font-mono tabular-nums font-medium text-slate-200">
+                                            {r.readingDate || r.meterReaderDate || 'Recent'}
+                                          </div>
+                                          <div className="font-mono tabular-nums text-[11px] text-slate-500">
                                             {r.id}
-                                          </td>
-                                          <td className="px-3.5 py-3 whitespace-nowrap">
-                                            <span className="inline-flex items-center gap-1 font-bold text-amber-300 bg-amber-950/60 border border-amber-800/70 px-2 py-0.5 rounded text-[11px]">
-                                              📅 {r.readingDate || r.meterReaderDate || 'Recent'}
+                                          </div>
+                                        </td>
+                                        <td className="px-4 py-3 font-medium text-slate-200 whitespace-nowrap align-top">
+                                          {r.billingPeriod || 'Current Period'}
+                                        </td>
+                                        <td className="px-4 py-3 align-top">
+                                          <div className="font-semibold text-white">{r.consumerName}</div>
+                                          <div className="text-[11px] text-slate-400 mt-0.5">
+                                            <span className="font-mono tabular-nums text-sky-400">
+                                              {r.accountNumber ? (r.accountNumber.startsWith('#') ? r.accountNumber : `#${r.accountNumber}`) : 'Pending'}
                                             </span>
-                                          </td>
-                                          <td className="px-3.5 py-3 font-bold text-slate-200 whitespace-nowrap">
-                                            {r.billingPeriod || 'Current Period'}
-                                          </td>
-                                          <td className="px-3.5 py-3 space-y-1 min-w-[140px]">
-                                            <span className="font-bold text-white block leading-tight">{r.consumerName}</span>
-                                            <div className="flex items-center gap-1.5 flex-wrap">
-                                              <span className="font-mono text-sky-400 text-xs font-black bg-slate-950 px-1.5 py-0.5 rounded border border-slate-800 inline-block">
-                                                {r.accountNumber ? (r.accountNumber.startsWith('#') ? r.accountNumber : `#${r.accountNumber}`) : 'Pending Acct'}
-                                              </span>
-                                              {r.classification?.toLowerCase().includes('comm') ? (
-                                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-black uppercase tracking-wider bg-purple-950/80 text-purple-300 border border-purple-800/80">
-                                                  <Building className="h-2.5 w-2.5 text-purple-400 shrink-0" />
-                                                  <span>COMMERCIAL</span>
-                                                </span>
-                                              ) : (
-                                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-black uppercase tracking-wider bg-emerald-950/80 text-emerald-300 border border-emerald-800/80">
-                                                  <Home className="h-2.5 w-2.5 text-emerald-400 shrink-0" />
-                                                  <span>RESIDENTIAL</span>
-                                                </span>
-                                              )}
-                                            </div>
-                                          </td>
-                                          <td className="px-3.5 py-3 font-mono text-slate-200 font-bold whitespace-nowrap">
-                                            {r.meterNumber}
-                                          </td>
-                                          <td className="px-3.5 py-3 font-mono tabular-nums whitespace-nowrap">
-                                            <span className="text-slate-400">{formatOdometerReading(r.previousReading)}</span>
-                                            <span className="text-slate-500 mx-1">→</span>
-                                            <span className="font-bold text-white">{formatOdometerReading(r.presentReading ?? r.currentReading)}</span>
-                                          </td>
-                                          <td className="px-3.5 py-3 space-y-0.5 whitespace-nowrap">
-                                            <span className="font-mono font-bold text-emerald-400 block">{r.consumption} m³</span>
-                                            <span className="font-mono font-black text-white text-xs">₱{totalBill.toFixed(2)}</span>
-                                          </td>
-                                          <td className="px-3.5 py-3 whitespace-nowrap">
-                                            <span className={`px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider ${
+                                            <span>
+                                              {' '}· {r.classification?.toLowerCase().includes('comm') ? 'Commercial' : 'Residential'}
+                                            </span>
+                                          </div>
+                                        </td>
+                                        <td className="px-4 py-3 font-mono tabular-nums text-slate-200 font-medium whitespace-nowrap align-top">
+                                          {r.meterNumber}
+                                        </td>
+                                        <td className="px-4 py-3 font-mono tabular-nums whitespace-nowrap align-top">
+                                          <span className="text-slate-400">{formatOdometerReading(r.previousReading)}</span>
+                                          <span className="text-slate-600 mx-1">→</span>
+                                          <span className="font-semibold text-white">{formatOdometerReading(r.presentReading ?? r.currentReading)}</span>
+                                        </td>
+                                        <td className="px-4 py-3 text-right whitespace-nowrap align-top font-mono tabular-nums">
+                                          <div className="font-semibold text-white">₱{totalBill.toFixed(2)}</div>
+                                          <div className="text-[11px] text-emerald-400">{r.consumption} m³</div>
+                                        </td>
+                                        <td className="px-4 py-3 whitespace-nowrap align-top">
+                                          <span
+                                            className={`font-semibold ${
                                               isRejected
-                                                ? 'bg-rose-950/80 text-rose-300 border border-rose-800/80'
+                                                ? 'text-rose-400'
                                                 : isCorrected
-                                                ? 'bg-amber-950/80 text-amber-300 border border-amber-800/80'
+                                                ? 'text-amber-300'
                                                 : r.status === 'verified'
-                                                ? 'bg-emerald-950/80 text-emerald-300 border border-emerald-800/80'
-                                                : 'bg-rose-950/80 text-rose-300 border border-rose-800/80'
-                                            }`}>
-                                              {isRejected ? 'REJECTED' : isCorrected ? 'CORRECTED' : r.status.toUpperCase()}
-                                            </span>
-                                          </td>
-                                          <td className="px-3.5 py-3 max-w-xs space-y-1 min-w-[180px]">
-                                            {r.notes ? (
-                                              <div className="bg-slate-950/80 border border-slate-800 rounded-lg p-1.5 text-xs text-slate-200 font-medium">
-                                                {r.notes.includes('°') ? (
-                                                  <div>
-                                                    <span className="font-mono font-black text-rose-400 text-[11px] block">📍 {r.notes.split('•')[0].trim()}</span>
-                                                    <span className="text-[11px] text-slate-300 font-bold block">{r.notes.split('•').slice(1).join('•').trim() || r.notes}</span>
-                                                  </div>
-                                                ) : (
-                                                  <p className="text-[11px] text-slate-300 font-semibold">{r.notes}</p>
-                                                )}
-                                              </div>
-                                            ) : (
-                                              <span className="text-[11px] text-slate-500 font-medium">Verified & Auto-Billed</span>
-                                            )}
-                                            <p className="text-[11px] text-slate-400 font-medium">
-                                              Reader: <strong className="text-slate-200 font-bold">{r.meterReaderName || 'Field Reader'}</strong>
-                                            </p>
-                                          </td>
-                                        </tr>
-                                      );
-                                    })
-                                  )}
-                                </tbody>
-                              </table>
-                            </div>
-                            <TablePagination
-                              currentPage={safeApprovalHistoryPage}
-                              totalItems={filteredHistory.length}
-                              pageSize={10}
-                              onPageChange={setApprovalHistoryPage}
-                              itemName="approval records"
-                            />
+                                                ? 'text-emerald-400'
+                                                : 'text-rose-400'
+                                            }`}
+                                          >
+                                            {isRejected ? 'Rejected' : isCorrected ? 'Corrected' : r.status === 'verified' ? 'Verified' : r.status}
+                                          </span>
+                                        </td>
+                                        <td className="px-4 py-3 max-w-xs align-top">
+                                          <div className="text-slate-200 font-medium truncate">
+                                            {r.meterReaderName || 'Field Reader'}
+                                          </div>
+                                          <div className="text-[11px] text-slate-400 truncate mt-0.5">
+                                            {r.notes || 'Verified & auto-billed'}
+                                          </div>
+                                        </td>
+                                      </tr>
+                                    );
+                                  })
+                                )}
+                              </tbody>
+                            </table>
                           </div>
-                        </>
+                          <TablePagination
+                            currentPage={safeApprovalHistoryPage}
+                            totalItems={filteredHistory.length}
+                            pageSize={10}
+                            onPageChange={setApprovalHistoryPage}
+                            itemName="approval records"
+                          />
+                        </div>
                       );
                     }
 
@@ -7671,7 +7602,7 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
 
                     return (
                       <div className="space-y-4">
-                        <div className="flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-3">
+                        <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-3">
                           <div className="flex-1 sm:max-w-lg">
                             <SmartSearchBar
                               variant="dark"
@@ -7688,10 +7619,10 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                             <button
                               type="button"
                               onClick={() => setHistoryShowAllFlatTable(true)}
-                              className="px-3.5 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white font-bold rounded-xl text-xs transition flex items-center space-x-1.5 border border-slate-700 cursor-pointer"
+                              className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white font-semibold rounded-lg text-xs transition inline-flex items-center gap-1.5 border border-slate-700 cursor-pointer whitespace-nowrap shrink-0"
                             >
-                              <FileSpreadsheet className="h-4 w-4 text-sky-400" />
-                              <span>View All History Table ({allHistoryItems.length})</span>
+                              <FileSpreadsheet className="h-3.5 w-3.5 text-sky-400" />
+                              <span>All History Table ({allHistoryItems.length})</span>
                             </button>
 
                             <button
@@ -7703,18 +7634,18 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                                 ]);
                                 exportToCsv('twd_approval_history_audit_export.csv', headers, rows);
                               }}
-                              className="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs flex items-center justify-center space-x-2 transition shadow-sm border border-blue-700 cursor-pointer"
+                              className="px-3.5 py-2 bg-blue-600 hover:bg-blue-500 text-white font-semibold rounded-lg text-xs inline-flex items-center justify-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0"
                             >
-                              <Download className="h-4 w-4 text-white" />
-                              <span className="text-white font-bold tracking-wide">Export All History CSV</span>
+                              <Download className="h-3.5 w-3.5" />
+                              <span>Export CSV</span>
                             </button>
                           </div>
                         </div>
 
                         {filteredReaders.length === 0 ? (
-                          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-12 text-center space-y-3 shadow-xl">
-                            <Users className="h-12 w-12 text-slate-600 mx-auto" />
-                            <h4 className="text-base font-bold text-white">
+                          <div className="bg-slate-900 border border-slate-800 rounded-xl p-12 text-center space-y-2.5">
+                            <Users className="h-10 w-10 text-slate-600 mx-auto" />
+                            <h4 className="text-sm font-semibold text-white">
                               {readerBuckets.length === 0 ? 'No Readers With Reading History' : 'No Matching Field Readers Found'}
                             </h4>
                             <p className="text-xs text-slate-400 max-w-sm mx-auto">
@@ -7743,106 +7674,85 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                                     setHistoryStatusFilter('all');
                                     setApprovalHistoryPage(1);
                                   }}
-                                  className="group text-left bg-slate-900 hover:bg-slate-900/95 border border-slate-800 hover:border-blue-500/70 rounded-2xl p-5 shadow-lg transition-all cursor-pointer flex flex-col justify-between space-y-4"
+                                  className="group text-left bg-slate-900 hover:bg-slate-900/90 border border-slate-800 hover:border-blue-500/60 rounded-xl overflow-hidden transition-colors cursor-pointer flex flex-col justify-between"
                                 >
-                                  <div className="space-y-3">
+                                  <div className="p-4 space-y-3">
                                     {/* Reader Header */}
                                     <div className="flex items-start justify-between gap-3">
                                       <div className="flex items-center gap-3 min-w-0">
-                                        <div className="h-11 w-11 rounded-2xl bg-blue-600 group-hover:bg-blue-500 text-white font-black text-sm flex items-center justify-center shrink-0 shadow-md transition">
+                                        <div className="h-10 w-10 rounded-lg bg-blue-600 group-hover:bg-blue-500 text-white font-bold text-xs flex items-center justify-center shrink-0 transition-colors">
                                           {initials}
                                         </div>
                                         <div className="min-w-0">
-                                          <h4 className="text-sm sm:text-base font-black text-white truncate group-hover:text-sky-300 transition">
+                                          <h4 className="text-sm font-bold text-white truncate group-hover:text-sky-300 transition-colors">
                                             {bucket.readerName}
                                           </h4>
-                                          <div className="flex items-center gap-1.5 text-[11px] text-slate-400 mt-0.5 flex-wrap">
-                                            {bucket.readerObj?.employeeId ? (
-                                              <span className="font-mono font-bold text-blue-400">{bucket.readerObj.employeeId}</span>
-                                            ) : (
-                                              <span className="font-medium text-slate-400">Field Meter Staff</span>
-                                            )}
+                                          <div className="text-[11px] text-slate-400 mt-0.5 flex items-center gap-1.5 flex-wrap">
+                                            <span className="font-mono text-sky-400">
+                                              {bucket.readerObj?.employeeId || 'Field Officer'}
+                                            </span>
                                             {bucket.latestReadDate && (
                                               <>
-                                                <span>•</span>
-                                                <span className="font-mono text-amber-300">{bucket.latestReadDate}</span>
+                                                <span aria-hidden="true" className="text-slate-600">·</span>
+                                                <span className="font-mono tabular-nums text-slate-300">{bucket.latestReadDate}</span>
                                               </>
                                             )}
                                           </div>
                                         </div>
                                       </div>
 
-                                      <span className="px-2.5 py-1 rounded-lg bg-emerald-950/70 border border-emerald-800/70 text-emerald-300 font-mono font-black text-[10px] shrink-0">
-                                        {bucket.uniqueConsumersRead.length} Read
+                                      <span className="text-xs font-mono tabular-nums font-semibold text-emerald-400 shrink-0">
+                                        {bucket.uniqueConsumersRead.length} read
                                       </span>
                                     </div>
 
                                     {/* Assigned Routes */}
-                                    <div className="bg-slate-950/90 border border-slate-800/90 rounded-xl p-3 space-y-1">
-                                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
-                                        Assigned Route(s)
-                                      </span>
-                                      <p className="text-xs font-semibold text-slate-200 line-clamp-2 flex items-start gap-1.5">
-                                        <MapPin className="h-3.5 w-3.5 text-sky-400 shrink-0 mt-0.5" />
-                                        <span>
-                                          {bucket.assignedRoutes.length > 0
-                                            ? bucket.assignedRoutes.join(', ')
-                                            : 'District Assigned Consumers'}
-                                        </span>
-                                      </p>
-                                    </div>
+                                    <p className="text-xs text-slate-300 line-clamp-1">
+                                      <span className="text-slate-500">Routes: </span>
+                                      {bucket.assignedRoutes.length > 0
+                                        ? bucket.assignedRoutes.join(', ')
+                                        : 'District Assigned Consumers'}
+                                    </p>
 
-                                    {/* Reader Summary Metrics */}
-                                    <div className="grid grid-cols-3 gap-2">
-                                      <div className="bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-center">
-                                        <span className="text-[10px] font-bold text-slate-500 block">Consumers</span>
-                                        <span className="text-xs font-black font-mono text-sky-400 mt-0.5 block">
-                                          {bucket.uniqueConsumersRead.length} Read
-                                        </span>
-                                      </div>
-                                      <div className="bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-center">
-                                        <span className="text-[10px] font-bold text-slate-500 block">Readings</span>
-                                        <span className="text-xs font-black font-mono text-white mt-0.5 block">
-                                          {bucket.readings.length} Total
-                                        </span>
-                                      </div>
-                                      <div className="bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-center">
-                                        <span className="text-[10px] font-bold text-slate-500 block">Volume</span>
-                                        <span className="text-xs font-black font-mono text-emerald-400 mt-0.5 block">
-                                          {bucket.totalConsumption} m³
-                                        </span>
-                                      </div>
-                                    </div>
-
-                                    {/* Preview of Assigned Consumers Been Read */}
+                                    {/* Preview Consumers (Unboxed) */}
                                     {bucket.uniqueConsumersRead.length > 0 && (
-                                      <div className="flex flex-wrap gap-1.5 pt-1">
-                                        {bucket.uniqueConsumersRead.slice(0, 3).map((uc, ucIdx) => (
-                                          <span
-                                            key={`preview-uc-${bucket.key}-${uc.accountNumber}-${ucIdx}`}
-                                            className="px-2 py-0.5 rounded-md bg-slate-950 border border-slate-800 text-[10px] text-slate-300 font-medium truncate max-w-[140px]"
-                                          >
-                                            #{uc.accountNumber} {uc.consumerName.split(',')[0]}
-                                          </span>
-                                        ))}
-                                        {bucket.uniqueConsumersRead.length > 3 && (
-                                          <span className="px-2 py-0.5 rounded-md bg-blue-950/60 border border-blue-800/60 text-[10px] font-bold text-blue-300">
-                                            +{bucket.uniqueConsumersRead.length - 3} more
-                                          </span>
-                                        )}
-                                      </div>
+                                      <p className="text-[11px] text-slate-400 truncate">
+                                        {bucket.uniqueConsumersRead
+                                          .slice(0, 3)
+                                          .map(uc => `#${uc.accountNumber} ${uc.consumerName.split(',')[0]}`)
+                                          .join(' · ')}
+                                        {bucket.uniqueConsumersRead.length > 3
+                                          ? ` · +${bucket.uniqueConsumersRead.length - 3} more`
+                                          : ''}
+                                      </p>
                                     )}
                                   </div>
 
-                                  {/* Footer Click Prompt */}
-                                  <div className="pt-3 border-t border-slate-800/80 flex items-center justify-between text-xs">
-                                    <span className="text-amber-300 font-mono font-bold">
-                                      ₱{bucket.totalBill.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                                    </span>
-                                    <span className="font-bold text-blue-400 group-hover:text-blue-300 inline-flex items-center gap-1">
-                                      <span>View Assigned Consumers Read</span>
-                                      <ChevronRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
-                                    </span>
+                                  {/* Hairline-Divided 3-Column Metrics + Footer */}
+                                  <div className="border-t border-slate-800 grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-slate-800 bg-slate-950/40 text-xs">
+                                    <div className="px-3 py-2.5">
+                                      <span className="text-[11px] text-slate-500 block">Readings</span>
+                                      <span className="font-mono tabular-nums font-semibold text-white">
+                                        {bucket.readings.length}
+                                      </span>
+                                    </div>
+                                    <div className="px-3 py-2.5">
+                                      <span className="text-[11px] text-slate-500 block">Volume</span>
+                                      <span className="font-mono tabular-nums font-semibold text-emerald-400">
+                                        {bucket.totalConsumption} m³
+                                      </span>
+                                    </div>
+                                    <div className="px-3 py-2.5">
+                                      <span className="text-[11px] text-slate-500 block">Billed</span>
+                                      <span className="font-mono tabular-nums font-semibold text-amber-300 truncate block">
+                                        ₱{bucket.totalBill.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                      </span>
+                                    </div>
+                                  </div>
+
+                                  <div className="border-t border-slate-800 px-4 py-2.5 flex items-center justify-between text-xs bg-slate-950/70">
+                                    <span className="text-slate-400">View assigned consumers</span>
+                                    <ChevronRight className="h-3.5 w-3.5 text-sky-400 transition-transform group-hover:translate-x-0.5" />
                                   </div>
                                 </button>
                               );
@@ -7855,11 +7765,12 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                 </div>
               )}
             </div>
-          )}
+            );
+          })()}
 
           {/* 3. CONSUMERS MANAGEMENT MODULE */}
           {activeTab === 'consumers' && (
-            <div className="space-y-6 animate-fade-in" id="consumers-tab">
+            <div className="space-y-5 animate-fade-in" id="consumers-tab">
               {(() => {
                 const totalCount = consumers.length;
                 const activeCount = consumers.filter(c => {
@@ -7890,7 +7801,7 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                   setConsumerSortBy('recent');
                 };
 
-                // Real-time System Audit: Detect duplicate Account Numbers, Meter Tags, and Phone Numbers
+                // Detect any conflicting Account Numbers, Meter Tags, or Phone Numbers
                 const accMap = new Map<string, Consumer[]>();
                 const meterMap = new Map<string, Consumer[]>();
                 const phoneMap = new Map<string, Consumer[]>();
@@ -7935,35 +7846,99 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
 
                 const hasAnyDuplicate = duplicateAccounts.size > 0 || duplicateMeters.size > 0 || duplicatePhones.size > 0;
 
+                const statusTabs: {
+                  id: string;
+                  label: string;
+                  count: number;
+                  activeClass: string;
+                  accentText: string;
+                }[] = [
+                  {
+                    id: 'all',
+                    label: 'All Customers',
+                    count: totalCount,
+                    activeClass: 'bg-blue-600 text-white border-blue-500',
+                    accentText: 'text-slate-300',
+                  },
+                  {
+                    id: 'active',
+                    label: 'Active',
+                    count: activeCount,
+                    activeClass: 'bg-emerald-600 text-white border-emerald-500',
+                    accentText: 'text-emerald-400',
+                  },
+                  {
+                    id: 'pending_approval',
+                    label: 'New / Needs Setup',
+                    count: pendingCount,
+                    activeClass: 'bg-amber-600 text-white border-amber-500',
+                    accentText: 'text-amber-400',
+                  },
+                  {
+                    id: 'Disconnection Notice',
+                    label: 'Disconnection Notice',
+                    count: disconnectionCount,
+                    activeClass: 'bg-rose-600 text-white border-rose-500',
+                    accentText: 'text-rose-400',
+                  },
+                  {
+                    id: 'disconnected',
+                    label: 'Disconnected',
+                    count: disconnectedCount,
+                    activeClass: 'bg-slate-700 text-white border-slate-500',
+                    accentText: 'text-slate-300',
+                  },
+                  {
+                    id: 'blocked',
+                    label: 'Blocked',
+                    count: blockedCount,
+                    activeClass: 'bg-rose-700 text-white border-rose-500',
+                    accentText: 'text-rose-400',
+                  },
+                  {
+                    id: 'inactive_archived',
+                    label: 'Inactive',
+                    count: inactiveCount,
+                    activeClass: 'bg-slate-700 text-white border-slate-500',
+                    accentText: 'text-slate-400',
+                  },
+                ];
+
+                const friendlyFilterLabel = (statusKey: string): string => {
+                  switch (statusKey) {
+                    case 'pending_approval':
+                      return 'New / Needs Setup';
+                    case 'inactive_archived':
+                      return 'Inactive';
+                    case 'Disconnection Notice':
+                      return 'Disconnection Notice';
+                    case 'disconnected':
+                      return 'Disconnected';
+                    case 'active':
+                      return 'Active';
+                    case 'blocked':
+                      return 'Blocked';
+                    default:
+                      return statusKey.replace('_', ' ');
+                  }
+                };
+
                 return (
                   <>
-                    {/* Header & Quick Status Filter Tabs */}
-                    <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                    {/* Top Page Title & Export Action */}
+                    <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                       <div>
-                        <h3 className="text-xl font-black uppercase tracking-tight text-slate-900 flex flex-wrap items-center gap-2">
-                          <span>Consumer Accounts Database</span>
-                          <span className="text-xs font-mono font-bold px-2.5 py-0.5 bg-blue-100 text-blue-800 rounded-full border border-blue-200">
-                            {totalCount} Registered
-                          </span>
-                          {pendingCount > 0 && (
-                            <button
-                              type="button"
-                              onClick={() => setConsumerStatusFilter('pending_approval')}
-                              className="text-xs font-mono font-bold px-2.5 py-0.5 bg-amber-100 hover:bg-amber-200 text-amber-900 rounded-full border border-amber-300 transition cursor-pointer"
-                              title="Click to filter newly registered consumers pending review or ID issuance"
-                            >
-                              {pendingCount} New Pending
-                            </button>
-                          )}
+                        <h3 className="text-lg font-semibold text-white">
+                          Customer Accounts
                         </h3>
-                        <p className="text-xs text-slate-500 mt-0.5">
-                          Manage registered water service connections, issue official account &amp; meter identifiers, and monitor status.
+                        <p className="text-xs text-slate-400 mt-0.5">
+                          Find customers, assign official account and meter numbers, or update water service status.
                         </p>
                       </div>
 
-                      {/* Action Buttons: Export CSV */}
-                      <div className="flex items-center gap-2.5 self-start md:self-auto shrink-0 flex-wrap">
+                      <div className="flex items-center gap-2.5 self-start sm:self-auto shrink-0">
                         <button
+                          type="button"
                           onClick={() => {
                             const headers = ['Name', 'Email', 'Phone', 'Barangay', 'Sitio / Zone', 'Classification', 'Status', 'Account Number', 'Meter Tag Number', 'Address', 'Outstanding Balance'];
                             const rows = filteredConsumers.map(c => [
@@ -7981,15 +7956,15 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                             ]);
                             exportToCsv('twd_consumers_master_export.csv', headers, rows);
                           }}
-                          className="px-4 py-2.5 bg-slate-900 hover:bg-slate-800 active:scale-95 text-white font-bold rounded-xl text-xs flex items-center space-x-2 transition shadow-sm cursor-pointer shrink-0"
+                          className="px-4 py-2.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 font-semibold rounded-xl text-xs inline-flex items-center gap-2 transition cursor-pointer whitespace-nowrap"
                         >
-                          <Download className="h-4 w-4 text-white" />
-                          <span>Export Filtered List ({filteredConsumers.length})</span>
+                          <Download className="h-4 w-4 text-sky-400" />
+                          <span>Export List ({filteredConsumers.length})</span>
                         </button>
                       </div>
                     </div>
 
-                    {/* New Consumer Registrations Alert Banner */}
+                    {/* New Registrations Waiting Banner (Only shown when action is needed) */}
                     {pendingCount > 0 && (() => {
                       const newestPending = [...consumers]
                         .filter(c => isConsumerRecordPending(c))
@@ -8001,21 +7976,21 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                         .slice(0, 3);
 
                       return (
-                        <div className="bg-amber-50 border border-amber-300 rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 shadow-xs">
-                          <div className="flex items-start gap-3 min-w-0">
-                            <div className="p-2 bg-amber-500 text-slate-950 rounded-xl shrink-0">
-                              <UserPlus className="h-4 w-4" />
+                        <div className="bg-slate-900 border border-amber-500/40 rounded-2xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                          <div className="flex items-start gap-3.5 min-w-0">
+                            <div className="p-2.5 bg-amber-500/15 border border-amber-500/30 text-amber-400 rounded-xl shrink-0 mt-0.5">
+                              <UserPlus className="h-5 w-5" />
                             </div>
-                            <div className="min-w-0 space-y-1">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <h4 className="text-xs font-black uppercase tracking-wider text-amber-950">
-                                  {pendingCount} New Consumer Registration{pendingCount === 1 ? '' : 's'} Pending
+                            <div className="min-w-0 space-y-2">
+                              <div>
+                                <h4 className="text-sm font-semibold text-white">
+                                  {pendingCount} New {pendingCount === 1 ? 'Customer Needs' : 'Customers Need'} Setup
                                 </h4>
-                                <span className="text-[10px] font-bold text-amber-800 bg-amber-200/70 px-2 py-0.5 rounded-full">
-                                  Sorted at top of ledger
-                                </span>
+                                <p className="text-xs text-slate-400 mt-0.5">
+                                  Click a customer below to schedule their meter installation or assign their Account Number.
+                                </p>
                               </div>
-                              <div className="flex flex-wrap items-center gap-1.5">
+                              <div className="flex flex-wrap items-center gap-2">
                                 {newestPending.map((pc, idx) => {
                                   const pcGate = canAdminIssueIdentifiersForConsumer(pc, installationRequests);
                                   return (
@@ -8023,76 +7998,68 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                                       key={`new-reg-chip-${pc.id || pc.email || 'pending'}-${idx}`}
                                       type="button"
                                       onClick={() => handleOpenConsumerModal(pc, pcGate.allowed ? 'issue_ids' : 'view')}
-                                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white hover:bg-amber-100 border border-amber-300 text-xs font-bold text-slate-900 transition cursor-pointer"
+                                      className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-xs font-medium text-slate-100 transition cursor-pointer"
                                       title={`Open ${pc.name} (${pc.barangay})`}
                                     >
                                       <span className="truncate max-w-[160px]">{pc.name}</span>
-                                      <span className="text-[10px] font-mono text-amber-700">
-                                        {pcGate.allowed ? 'Issue IDs' : pcGate.requiresWaterMeterIdFirst ? 'Meter ID' : 'Install'}
+                                      <span className="text-[11px] font-semibold text-amber-400">
+                                        {pcGate.allowed
+                                          ? 'Assign ID'
+                                          : pcGate.requiresWaterMeterIdFirst
+                                          ? 'Assign Meter'
+                                          : 'View'}
                                       </span>
                                     </button>
                                   );
                                 })}
                                 {pendingCount > 3 && (
-                                  <span className="text-[11px] font-semibold text-amber-800 px-1">
+                                  <span className="text-xs text-slate-400">
                                     +{pendingCount - 3} more
                                   </span>
                                 )}
                               </div>
                             </div>
                           </div>
+
                           <button
                             type="button"
-                            onClick={() => setConsumerStatusFilter(consumerStatusFilter === 'pending_approval' ? 'all' : 'pending_approval')}
-                            className="px-3.5 py-2 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-xl text-xs transition cursor-pointer whitespace-nowrap shrink-0 self-start lg:self-center"
+                            onClick={() =>
+                              setConsumerStatusFilter(
+                                consumerStatusFilter === 'pending_approval' ? 'all' : 'pending_approval'
+                              )
+                            }
+                            className="px-4 py-2 bg-amber-600 hover:bg-amber-500 text-white font-semibold rounded-xl text-xs transition cursor-pointer whitespace-nowrap shrink-0 self-start lg:self-center"
                           >
-                            {consumerStatusFilter === 'pending_approval' ? 'Show All Consumers' : `Filter New (${pendingCount})`}
+                            {consumerStatusFilter === 'pending_approval'
+                              ? 'Show All Customers'
+                              : `Show All New (${pendingCount})`}
                           </button>
                         </div>
                       );
                     })()}
 
-                    {/* Duplicate Integrity Status Banner */}
-                    {hasAnyDuplicate ? (
-                      <div className="bg-rose-950/90 border border-rose-500/70 rounded-2xl p-4 sm:p-5 flex flex-col md:flex-row items-start md:items-center justify-between gap-4 text-white shadow-xl">
-                        <div className="flex items-start space-x-3.5">
-                          <div className="p-2.5 bg-rose-600 text-white rounded-xl shadow-md shrink-0">
-                            <AlertTriangle className="h-6 w-6" />
-                          </div>
-                          <div>
-                            <h4 className="text-xs font-black uppercase tracking-wider text-rose-100 flex items-center gap-2">
-                              <span>Strict System Policy Alert: Duplicate Identifiers Detected</span>
-                              <span className="text-[9px] font-black uppercase px-2 py-0.5 bg-rose-500 text-white rounded-full">
-                                Duplicates Forbidden
-                              </span>
-                            </h4>
-                            <p className="text-[11px] text-rose-200 mt-1 max-w-3xl leading-relaxed">
-                              Tagoloan Water District system policy strictly prohibits duplicate Account Numbers or Meter Tag Numbers.
-                              {duplicateAccounts.size > 0 && ` Conflicting Account Number(s): ${Array.from(duplicateAccounts).join(', ')}.`}
-                              {duplicateMeters.size > 0 && ` Conflicting Meter Tag(s): ${Array.from(duplicateMeters).join(', ')}.`}
-                              {duplicatePhones.size > 0 && ` Conflicting Phone Number(s): ${Array.from(duplicatePhones).join(', ')}.`}
-                              {' '}Please re-issue unique identifiers to maintain data integrity.
-                            </p>
-                          </div>
+                    {/* Duplicate Identifier Warning (Shown ONLY if a real duplicate exists) */}
+                    {hasAnyDuplicate && (
+                      <div className="bg-rose-950/50 border border-rose-500/50 rounded-2xl p-4 sm:p-5 flex items-start gap-3.5 text-white">
+                        <div className="p-2 bg-rose-500/20 text-rose-300 rounded-xl shrink-0">
+                          <AlertTriangle className="h-5 w-5" />
                         </div>
-                      </div>
-                    ) : (
-                      <div className="bg-emerald-950/40 border border-emerald-500/40 rounded-2xl p-3.5 flex items-center justify-between gap-3 text-white">
-                        <div className="flex items-center space-x-2.5">
-                          <div className="p-1.5 bg-emerald-500/20 text-emerald-400 rounded-lg border border-emerald-500/40 shrink-0">
-                            <ShieldCheck className="h-4 w-4" />
-                          </div>
-                          <div className="text-xs text-emerald-200">
-                            <strong className="text-white font-bold">Uniqueness Verification:</strong> All Account Numbers and Meter Tag Numbers are 100% unique. Duplicate identifiers are strictly forbidden.
-                          </div>
+                        <div className="space-y-1">
+                          <h4 className="text-sm font-semibold text-rose-200">
+                            Duplicate Account, Meter, or Phone Number Found
+                          </h4>
+                          <p className="text-xs text-rose-200/90 leading-relaxed">
+                            Every customer must have a unique Account Number and Meter Tag.
+                            {duplicateAccounts.size > 0 && ` Duplicate Account #: ${Array.from(duplicateAccounts).join(', ')}.`}
+                            {duplicateMeters.size > 0 && ` Duplicate Meter #: ${Array.from(duplicateMeters).join(', ')}.`}
+                            {duplicatePhones.size > 0 && ` Duplicate Phone: ${Array.from(duplicatePhones).join(', ')}.`}
+                            {' '}Open the highlighted rows below to update them.
+                          </p>
                         </div>
-                        <span className="text-[10px] font-mono font-bold px-2 py-0.5 bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 rounded-full shrink-0">
-                          Audit Passed
-                        </span>
                       </div>
                     )}
 
-                    {/* Background Service: Automated 2-Month Grace Period & Disconnection Scanner Banner */}
+                    {/* Overdue & Disconnection Check Bar */}
                     <GracePeriodScannerCard
                       scannerStatus={scannerStatus}
                       disconnectionCount={disconnectionCount}
@@ -8102,266 +8069,179 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                       onPrintNoticeSummary={() => setIsDisconnectionSummaryOpen(true)}
                     />
 
-                    {/* Quick Status Pill Bar */}
+                    {/* Easy-to-Read Account Category Tabs */}
                     <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
-                      <button
-                        onClick={() => setConsumerStatusFilter('all')}
-                        className={`px-3.5 py-2 rounded-xl text-xs font-black uppercase tracking-wider transition shrink-0 flex items-center space-x-2 ${
-                          consumerStatusFilter === 'all'
-                            ? 'bg-blue-600 text-white shadow-md'
-                            : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
-                        }`}
-                      >
-                        <span>All Accounts</span>
-                        <span className={`text-[10px] px-2 py-0.5 rounded-full font-mono ${
-                          consumerStatusFilter === 'all' ? 'bg-blue-800 text-white' : 'bg-slate-100 text-slate-700'
-                        }`}>
-                          {totalCount}
-                        </span>
-                      </button>
+                      {statusTabs.map((tab) => {
+                        const isSelected =
+                          consumerStatusFilter === tab.id ||
+                          (tab.id === 'inactive_archived' &&
+                            (consumerStatusFilter === 'inactive' || consumerStatusFilter === 'archived'));
 
-                      <button
-                        onClick={() => setConsumerStatusFilter('active')}
-                        className={`px-3.5 py-2 rounded-xl text-xs font-black uppercase tracking-wider transition shrink-0 flex items-center space-x-2 ${
-                          consumerStatusFilter === 'active'
-                            ? 'bg-emerald-600 text-white shadow-md'
-                            : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
-                        }`}
-                      >
-                        <span>Active</span>
-                        <span className={`text-[10px] px-2 py-0.5 rounded-full font-mono ${
-                          consumerStatusFilter === 'active' ? 'bg-emerald-800 text-white' : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                        }`}>
-                          {activeCount}
-                        </span>
-                      </button>
-
-                      {/* Disconnection Notice Filter Pill */}
-                      <button
-                        onClick={() => setConsumerStatusFilter('Disconnection Notice')}
-                        className={`px-3.5 py-2 rounded-xl text-xs font-black uppercase tracking-wider transition shrink-0 flex items-center space-x-2 ${
-                          consumerStatusFilter === 'Disconnection Notice'
-                            ? 'bg-rose-700 text-white shadow-md ring-2 ring-rose-400'
-                            : 'bg-white text-rose-700 hover:bg-rose-50 border border-rose-300'
-                        }`}
-                      >
-                        <AlertOctagon className="h-3.5 w-3.5 text-rose-600" />
-                        <span>Disconnection Notice</span>
-                        <span className={`text-[10px] px-2 py-0.5 rounded-full font-mono font-bold ${
-                          consumerStatusFilter === 'Disconnection Notice' ? 'bg-rose-900 text-white' : 'bg-rose-100 text-rose-800'
-                        }`}>
-                          {disconnectionCount}
-                        </span>
-                      </button>
-
-                      {/* Disconnected Filter Pill */}
-                      <button
-                        onClick={() => setConsumerStatusFilter('disconnected')}
-                        className={`px-3.5 py-2 rounded-xl text-xs font-black uppercase tracking-wider transition shrink-0 flex items-center space-x-2 ${
-                          consumerStatusFilter === 'disconnected'
-                            ? 'bg-slate-800 text-white shadow-md ring-2 ring-slate-400'
-                            : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-300'
-                        }`}
-                      >
-                        <ShieldAlert className="h-3.5 w-3.5 text-slate-600" />
-                        <span>Disconnected (Inactive)</span>
-                        <span className={`text-[10px] px-2 py-0.5 rounded-full font-mono font-bold ${
-                          consumerStatusFilter === 'disconnected' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-800'
-                        }`}>
-                          {disconnectedCount}
-                        </span>
-                      </button>
-
-                      <button
-                        onClick={() => setConsumerStatusFilter('pending_approval')}
-                        className={`px-3.5 py-2 rounded-xl text-xs font-black uppercase tracking-wider transition shrink-0 flex items-center space-x-2 ${
-                          consumerStatusFilter === 'pending_approval'
-                            ? 'bg-amber-600 text-white shadow-md ring-2 ring-amber-400'
-                            : 'bg-amber-950/20 text-amber-500 hover:bg-amber-950/30 border border-amber-800/50'
-                        }`}
-                      >
-                        <span>⏳ Pending ID Issuance</span>
-                        <span className={`text-[10px] px-2 py-0.5 rounded-full font-mono font-black ${
-                          consumerStatusFilter === 'pending_approval' ? 'bg-amber-800 text-white' : 'bg-amber-900/40 text-amber-400 border border-amber-700/50'
-                        }`}>
-                          {pendingCount}
-                        </span>
-                      </button>
-
-                      <button
-                        onClick={() => setConsumerStatusFilter('blocked')}
-                        className={`px-3.5 py-2 rounded-xl text-xs font-black uppercase tracking-wider transition shrink-0 flex items-center space-x-2 ${
-                          consumerStatusFilter === 'blocked'
-                            ? 'bg-rose-600 text-white shadow-md'
-                            : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
-                        }`}
-                      >
-                        <span>Blocked</span>
-                        <span className={`text-[10px] px-2 py-0.5 rounded-full font-mono ${
-                          consumerStatusFilter === 'blocked' ? 'bg-rose-800 text-white' : 'bg-rose-50 text-rose-700 border border-rose-200'
-                        }`}>
-                          {blockedCount}
-                        </span>
-                      </button>
-
-                      <button
-                        onClick={() => setConsumerStatusFilter('inactive_archived')}
-                        className={`px-3.5 py-2 rounded-xl text-xs font-black uppercase tracking-wider transition shrink-0 flex items-center space-x-2 ${
-                          consumerStatusFilter === 'inactive_archived' || consumerStatusFilter === 'inactive' || consumerStatusFilter === 'archived'
-                            ? 'bg-slate-700 text-white shadow-md'
-                            : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
-                        }`}
-                      >
-                        <span>Inactive / Archived</span>
-                        <span className={`text-[10px] px-2 py-0.5 rounded-full font-mono ${
-                          consumerStatusFilter === 'inactive_archived' || consumerStatusFilter === 'inactive' || consumerStatusFilter === 'archived' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700'
-                        }`}>
-                          {inactiveCount}
-                        </span>
-                      </button>
+                        return (
+                          <button
+                            key={tab.id}
+                            type="button"
+                            onClick={() => setConsumerStatusFilter(tab.id as any)}
+                            className={`px-3.5 py-2 rounded-xl text-xs font-semibold border transition shrink-0 inline-flex items-center gap-2 cursor-pointer ${
+                              isSelected
+                                ? tab.activeClass
+                                : 'bg-slate-900 text-slate-300 border-slate-800 hover:bg-slate-800 hover:text-white'
+                            }`}
+                          >
+                            <span>{tab.label}</span>
+                            <span
+                              className={`font-mono tabular-nums text-xs ${
+                                isSelected ? 'text-white/90' : tab.accentText
+                              }`}
+                            >
+                              {tab.count}
+                            </span>
+                          </button>
+                        );
+                      })}
                     </div>
 
-                    {/* Master Search & Filter Controls Panel */}
-                    <div className="bg-white border border-slate-200 rounded-3xl p-4 sm:p-5 shadow-xs space-y-4">
+                    {/* Clean Unified Search & Filter Bar */}
+                    <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
                       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3">
-                        
-                        {/* 1. Primary Smart Search Input */}
-                        <div className="lg:col-span-4">
+                        <div className="lg:col-span-5">
                           <SmartSearchBar
-                            variant="light"
+                            variant="dark"
                             value={consumerSearch}
                             onChange={setConsumerSearch}
                             resultCount={filteredConsumers.length}
                             totalCount={consumers.length}
-                            placeholder="Smart search name, account #, meter #, phone, email, barangay..."
+                            placeholder="Search by customer name, account #, meter #, phone, or barangay..."
                             id="admin-consumers-smart-search"
                           />
                         </div>
 
-                        {/* 2. Status Filter Dropdown */}
                         <div className="lg:col-span-2">
                           <div className="relative">
                             <select
-                              value={consumerStatusFilter}
-                              onChange={(e: any) => setConsumerStatusFilter(e.target.value)}
-                              className="w-full bg-slate-50 hover:bg-slate-100/60 focus:bg-white border border-slate-200 focus:border-blue-500 rounded-2xl py-2.5 px-3 text-xs font-bold text-slate-700 focus:outline-none transition cursor-pointer appearance-none shadow-2xs"
-                            >
-                              <option value="all">All Statuses</option>
-                              <option value="active">Active</option>
-                              <option value="Disconnection Notice">⚠️ Disconnection Notice</option>
-                              <option value="disconnected">🔌 Disconnected</option>
-                              <option value="pending_approval">Pending ID Issuance</option>
-                              <option value="inactive_archived">Inactive / Archived</option>
-                              <option value="inactive">Inactive Only</option>
-                              <option value="blocked">Blocked</option>
-                              <option value="archived">Archived Only</option>
-                            </select>
-                            <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2.5 text-slate-500">
-                              <Filter className="h-3.5 w-3.5" />
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* 3. Classification Filter (Residential / Commercial) */}
-                        <div className="lg:col-span-2">
-                          <div className="relative">
-                            <select
+                              aria-label="Filter by account type"
                               value={consumerTypeFilter}
                               onChange={(e: any) => setConsumerTypeFilter(e.target.value)}
-                              className="w-full bg-slate-50 hover:bg-slate-100/60 focus:bg-white border border-slate-200 focus:border-blue-500 rounded-2xl py-2.5 px-3 text-xs font-bold text-slate-700 focus:outline-none transition cursor-pointer appearance-none shadow-2xs"
+                              className="w-full bg-slate-950 border border-slate-800 hover:border-slate-700 focus:border-sky-500 rounded-xl py-2.5 pl-3 pr-8 text-xs font-medium text-slate-200 focus:outline-none transition cursor-pointer appearance-none"
                             >
-                              <option value="all">All Classifications</option>
+                              <option value="all">All Account Types</option>
                               <option value="Residential">Residential</option>
                               <option value="Commercial">Commercial</option>
                             </select>
-                            <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2.5 text-slate-500">
+                            <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2.5 text-slate-400">
                               <Building className="h-3.5 w-3.5" />
                             </div>
                           </div>
                         </div>
 
-                        {/* 4. Barangay Filter */}
-                        <div className="lg:col-span-2">
+                        <div className="lg:col-span-3">
                           <div className="relative">
                             <select
+                              aria-label="Filter by barangay"
                               value={consumerBarangayFilter}
                               onChange={(e) => setConsumerBarangayFilter(e.target.value)}
-                              className="w-full bg-slate-50 hover:bg-slate-100/60 focus:bg-white border border-slate-200 focus:border-blue-500 rounded-2xl py-2.5 px-3 text-xs font-bold text-slate-700 focus:outline-none transition cursor-pointer appearance-none shadow-2xs"
+                              className="w-full bg-slate-950 border border-slate-800 hover:border-slate-700 focus:border-sky-500 rounded-xl py-2.5 pl-3 pr-8 text-xs font-medium text-slate-200 focus:outline-none transition cursor-pointer appearance-none"
                             >
                               <option value="all">All Barangays</option>
                               {barangayList.map((b) => (
                                 <option key={b.id || b.code} value={b.name}>
-                                  {b.name}
+                                  Barangay {b.name}
                                 </option>
                               ))}
                             </select>
-                            <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2.5 text-slate-500">
+                            <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2.5 text-slate-400">
                               <MapPin className="h-3.5 w-3.5" />
                             </div>
                           </div>
                         </div>
 
-                        {/* 5. Sort Dropdown */}
                         <div className="lg:col-span-2">
                           <div className="relative">
                             <select
+                              aria-label="Sort customers"
                               value={consumerSortBy}
                               onChange={(e: any) => setConsumerSortBy(e.target.value)}
-                              className="w-full bg-slate-50 hover:bg-slate-100/60 focus:bg-white border border-slate-200 focus:border-blue-500 rounded-2xl py-2.5 px-3 text-xs font-bold text-slate-700 focus:outline-none transition cursor-pointer appearance-none shadow-2xs"
+                              className="w-full bg-slate-950 border border-slate-800 hover:border-slate-700 focus:border-sky-500 rounded-xl py-2.5 pl-3 pr-8 text-xs font-medium text-slate-200 focus:outline-none transition cursor-pointer appearance-none"
                             >
-                              <option value="recent">Sort: Priority / Recent</option>
-                              <option value="name_asc">Name: A to Z</option>
-                              <option value="name_desc">Name: Z to A</option>
-                              <option value="account_asc">Account # Sequential</option>
-                              <option value="balance_desc">Highest Outstanding Balance</option>
+                              <option value="recent">Newest First</option>
+                              <option value="name_asc">Name (A – Z)</option>
+                              <option value="name_desc">Name (Z – A)</option>
+                              <option value="account_asc">Account Number</option>
+                              <option value="balance_desc">Highest Balance</option>
                             </select>
-                            <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2.5 text-slate-500">
+                            <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2.5 text-slate-400">
                               <ArrowUpDown className="h-3.5 w-3.5" />
                             </div>
                           </div>
                         </div>
-
                       </div>
 
-                      {/* Active Filter Chips & Feedback Counter */}
-                      <div className="flex flex-wrap items-center justify-between gap-3 pt-1 text-xs border-t border-slate-100">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-slate-500 font-medium">
-                            Showing <strong className="text-slate-900 font-black">{filteredConsumers.length}</strong> of <strong className="text-slate-900 font-black">{totalCount}</strong> accounts
+                      {/* Active Filters Summary */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800/80 text-xs">
+                        <div className="flex flex-wrap items-center gap-2 text-slate-400">
+                          <span>
+                            Showing{' '}
+                            <strong className="text-white font-semibold font-mono tabular-nums">
+                              {filteredConsumers.length}
+                            </strong>{' '}
+                            of{' '}
+                            <strong className="text-slate-200 font-semibold font-mono tabular-nums">
+                              {totalCount}
+                            </strong>{' '}
+                            customers
                           </span>
 
-                          {/* Active Chips */}
                           {consumerSearch && (
-                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-50 text-blue-800 border border-blue-200 text-[11px] font-bold">
-                              <span>Query: "{consumerSearch}"</span>
-                              <button onClick={() => setConsumerSearch('')} className="hover:text-blue-950">
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-slate-800 text-sky-300 border border-slate-700 text-xs">
+                              <span>Search: “{consumerSearch}”</span>
+                              <button
+                                type="button"
+                                onClick={() => setConsumerSearch('')}
+                                className="hover:text-white cursor-pointer"
+                                aria-label="Clear search"
+                              >
                                 <X className="h-3 w-3" />
                               </button>
                             </span>
                           )}
 
                           {consumerStatusFilter !== 'all' && (
-                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 text-[11px] font-bold">
-                              <span>Status: {consumerStatusFilter.replace('_', ' ').toUpperCase()}</span>
-                              <button onClick={() => setConsumerStatusFilter('all')} className="hover:text-emerald-950">
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-slate-800 text-slate-200 border border-slate-700 text-xs">
+                              <span>Status: {friendlyFilterLabel(consumerStatusFilter)}</span>
+                              <button
+                                type="button"
+                                onClick={() => setConsumerStatusFilter('all')}
+                                className="hover:text-white cursor-pointer"
+                                aria-label="Clear status filter"
+                              >
                                 <X className="h-3 w-3" />
                               </button>
                             </span>
                           )}
 
                           {consumerTypeFilter !== 'all' && (
-                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-purple-50 text-purple-800 border border-purple-200 text-[11px] font-bold">
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-slate-800 text-slate-200 border border-slate-700 text-xs">
                               <span>Type: {consumerTypeFilter}</span>
-                              <button onClick={() => setConsumerTypeFilter('all')} className="hover:text-purple-950">
+                              <button
+                                type="button"
+                                onClick={() => setConsumerTypeFilter('all')}
+                                className="hover:text-white cursor-pointer"
+                                aria-label="Clear type filter"
+                              >
                                 <X className="h-3 w-3" />
                               </button>
                             </span>
                           )}
 
                           {consumerBarangayFilter !== 'all' && (
-                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-teal-50 text-teal-800 border border-teal-200 text-[11px] font-bold">
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-slate-800 text-slate-200 border border-slate-700 text-xs">
                               <span>Barangay: {consumerBarangayFilter}</span>
-                              <button onClick={() => setConsumerBarangayFilter('all')} className="hover:text-teal-950">
+                              <button
+                                type="button"
+                                onClick={() => setConsumerBarangayFilter('all')}
+                                className="hover:text-white cursor-pointer"
+                                aria-label="Clear barangay filter"
+                              >
                                 <X className="h-3 w-3" />
                               </button>
                             </span>
@@ -8370,104 +8250,66 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
 
                         {hasActiveFilters && (
                           <button
+                            type="button"
                             onClick={clearAllConsumerFilters}
-                            className="inline-flex items-center gap-1 text-slate-500 hover:text-rose-600 font-bold transition text-xs cursor-pointer ml-auto"
+                            className="inline-flex items-center gap-1.5 text-slate-300 hover:text-white font-medium text-xs cursor-pointer"
                           >
                             <RotateCcw className="h-3.5 w-3.5" />
-                            <span>Reset All Filters</span>
+                            <span>Clear Filters</span>
                           </button>
                         )}
                       </div>
                     </div>
 
-                    {/* Citizen Self-Service Registration Architecture Notice */}
-                    <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 flex flex-col md:flex-row items-start md:items-center justify-between gap-4 text-white shadow-sm">
-                      <div className="flex items-start space-x-3.5">
-                        <div className="p-2.5 bg-blue-600/30 text-blue-400 rounded-xl border border-blue-500/30 shrink-0">
-                          <UserCheck className="h-5 w-5" />
-                        </div>
-                        <div>
-                          <h4 className="text-xs font-black uppercase tracking-wider text-white flex items-center gap-2">
-                            <span>Consumer Self-Registration Architecture</span>
-                            <span className="text-[9px] font-black uppercase px-2 py-0.5 bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 rounded">
-                              Auto-Sync Active
-                            </span>
-                          </h4>
-                          <p className="text-[11px] text-slate-300 mt-1 max-w-2xl leading-relaxed">
-                            Water consumers register directly via the Consumer Portal registration form. Barangay selection and Sitio/Zone are mandatory. Upon submission, accounts and their assigned Barangay IDs are automatically synchronized into this master administrative ledger.
-                          </p>
-                        </div>
-                      </div>
-                      <div className="flex items-center space-x-2 shrink-0">
-                        <span className="inline-flex items-center px-3 py-1.5 bg-slate-800 text-slate-200 font-mono text-[11px] font-bold rounded-xl border border-slate-700">
-                          <CheckCircle className="h-4 w-4 text-emerald-400 mr-2" />
-                          <span>{filteredConsumers.length} Matching Accounts</span>
-                        </span>
-                      </div>
-                    </div>
-
-                    {/* Consumers Grid/Table or Empty State - Eye-Friendly Dark Navy Slate Theme */}
+                    {/* Customer Directory Table or Empty State */}
                     {filteredConsumers.length === 0 ? (
-                      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-12 text-center space-y-4 shadow-xl">
-                        <div className="h-16 w-16 bg-slate-800 text-slate-400 rounded-2xl flex items-center justify-center mx-auto border border-slate-700">
-                          <Search className="h-8 w-8 text-slate-400" />
+                      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-12 text-center space-y-3">
+                        <div className="h-12 w-12 bg-slate-800 text-slate-400 rounded-xl flex items-center justify-center mx-auto">
+                          <Search className="h-5 w-5" />
                         </div>
                         <div className="space-y-1 max-w-md mx-auto">
-                          <h4 className="text-base font-extrabold text-white">No Consumers Found</h4>
+                          <h4 className="text-base font-semibold text-white">No Customers Found</h4>
                           <p className="text-xs text-slate-400">
-                            {hasActiveFilters 
-                              ? `No consumer records match your current search "${consumerSearch || 'all'}" with the selected filters.`
-                              : "No registered water consumers found in the master database."}
+                            {hasActiveFilters
+                              ? 'Try clearing one of your filters or searching with a different name or account number.'
+                              : 'No registered customer accounts are recorded yet.'}
                           </p>
                         </div>
                         {hasActiveFilters && (
                           <button
+                            type="button"
                             onClick={clearAllConsumerFilters}
-                            className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl text-xs transition inline-flex items-center space-x-1.5 cursor-pointer shadow-sm"
+                            className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white font-semibold rounded-xl text-xs transition inline-flex items-center gap-1.5 cursor-pointer"
                           >
                             <RotateCcw className="h-3.5 w-3.5" />
-                            <span>Clear All Filters</span>
+                            <span>Reset Filters</span>
                           </button>
                         )}
                       </div>
                     ) : (
-                      <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-xl text-slate-100">
-                        {/* Table Header Bar */}
-                        <div className="px-5 py-3.5 bg-slate-950 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs">
-                          <div className="flex items-center space-x-2.5">
-                            <div className="w-2.5 h-2.5 rounded-full bg-emerald-400 shadow-xs"></div>
-                            <span className="font-extrabold text-white uppercase tracking-wider text-[11px]">
-                              Consumers Master Ledger
-                            </span>
-                            <span className="text-slate-400 text-[10px] hidden sm:inline">
-                              • High-Contrast Eye-Friendly Mode
-                            </span>
-                          </div>
-                          <div className="flex items-center gap-2">
-                            <span className="text-[11px] font-mono font-bold text-slate-300 bg-slate-900 px-2.5 py-1 rounded-lg border border-slate-800">
-                              Showing {filteredConsumers.length} of {consumers.length}
-                            </span>
-                            {pendingCount > 0 && (
-                              <span className="text-[11px] font-bold text-amber-300 bg-amber-950/70 border border-amber-800/80 px-2.5 py-1 rounded-lg flex items-center gap-1.5 shadow-2xs">
-                                <span className="w-1.5 h-1.5 rounded-full bg-amber-400"></span>
-                                <span>{pendingCount} Pending ID Issuance</span>
-                              </span>
-                            )}
-                          </div>
+                      <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden text-slate-100">
+                        {/* Simple Table Header Bar */}
+                        <div className="px-5 py-3.5 bg-slate-950/60 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <span className="font-semibold text-slate-200">
+                            Customer Directory
+                          </span>
+                          <span className="text-slate-400">
+                            Click any row to open full customer profile and billing history
+                          </span>
                         </div>
 
                         <div className="w-full overflow-x-auto">
-                          <table className="w-full text-xs text-left min-w-[1100px]">
-                            <thead className="bg-slate-950 text-slate-300 font-bold uppercase text-[10px] tracking-wider border-b border-slate-800">
+                          <table className="w-full text-xs text-left min-w-[1040px]">
+                            <thead className="bg-slate-950/50 text-slate-400 font-semibold border-b border-slate-800">
                               <tr>
-                                <th className="px-4 py-3.5 whitespace-nowrap min-w-[190px]">Consumer Details</th>
-                                <th className="px-3 py-3.5 whitespace-nowrap min-w-[170px]">Official Account #</th>
-                                <th className="px-3 py-3.5 whitespace-nowrap min-w-[160px]">Meter Tag Number</th>
-                                <th className="px-3 py-3.5 text-center whitespace-nowrap min-w-[120px]">Classification</th>
-                                <th className="px-3 py-3.5 whitespace-nowrap min-w-[120px]">Phone (11 Digits)</th>
-                                <th className="px-3 py-3.5 whitespace-nowrap min-w-[140px]">Barangay & Sitio</th>
-                                <th className="px-3 py-3.5 text-center whitespace-nowrap min-w-[100px]">Status</th>
-                                <th className="px-4 py-3.5 text-right whitespace-nowrap min-w-[140px]">Actions</th>
+                                <th className="px-4 py-3 whitespace-nowrap min-w-[200px]">Customer</th>
+                                <th className="px-3 py-3 whitespace-nowrap min-w-[165px]">Account Number</th>
+                                <th className="px-3 py-3 whitespace-nowrap min-w-[140px]">Water Meter</th>
+                                <th className="px-3 py-3 whitespace-nowrap min-w-[115px]">Account Type</th>
+                                <th className="px-3 py-3 whitespace-nowrap min-w-[125px]">Phone Number</th>
+                                <th className="px-3 py-3 whitespace-nowrap min-w-[150px]">Barangay &amp; Sitio</th>
+                                <th className="px-3 py-3 whitespace-nowrap min-w-[145px]">Service Status</th>
+                                <th className="px-4 py-3 text-right whitespace-nowrap min-w-[170px]">Actions</th>
                               </tr>
                             </thead>
                             <tbody className="divide-y divide-slate-800/80 text-slate-200">
@@ -8475,418 +8317,356 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                                 const safeConsumerPage = Math.min(consumerPage, Math.max(1, Math.ceil(filteredConsumers.length / 10)));
                                 const paginatedConsumers = filteredConsumers.slice((safeConsumerPage - 1) * 10, safeConsumerPage * 10);
                                 return paginatedConsumers.map((c, cIdx) => {
-                                const addrParts = c.address.split(',').map(p => p.trim());
-                                const barangayDisplay = c.barangay || (addrParts.length >= 2 ? addrParts[1] : c.address);
-                                const isPending = isConsumerRecordPending(c);
-                                const rowGate = isPending ? canAdminIssueIdentifiersForConsumer(c, installationRequests) : null;
+                                  const addrParts = c.address.split(',').map(p => p.trim());
+                                  const barangayDisplay = c.barangay || (addrParts.length >= 2 ? addrParts[1] : c.address);
+                                  const isPending = isConsumerRecordPending(c);
+                                  const rowGate = isPending ? canAdminIssueIdentifiersForConsumer(c, installationRequests) : null;
 
-                                const isDupAccount = Boolean(c.accountNumber && !c.accountNumber.toUpperCase().startsWith('PENDING') && duplicateAccounts.has(c.accountNumber.trim().toUpperCase()));
-                                const isDupMeter = Boolean(c.meterNumber && !c.meterNumber.toUpperCase().startsWith('PENDING') && c.meterNumber !== 'UNASSIGNED' && duplicateMeters.has(c.meterNumber.trim().toUpperCase()));
-                                const isDupPhone = Boolean(c.contactNumber && duplicatePhones.has(normalizePhoneNumber(c.contactNumber)));
+                                  const isDupAccount = Boolean(c.accountNumber && !c.accountNumber.toUpperCase().startsWith('PENDING') && duplicateAccounts.has(c.accountNumber.trim().toUpperCase()));
+                                  const isDupMeter = Boolean(c.meterNumber && !c.meterNumber.toUpperCase().startsWith('PENDING') && c.meterNumber !== 'UNASSIGNED' && duplicateMeters.has(c.meterNumber.trim().toUpperCase()));
+                                  const isDupPhone = Boolean(c.contactNumber && duplicatePhones.has(normalizePhoneNumber(c.contactNumber)));
 
-                                return (
-                                  <tr 
-                                    key={`cons-row-${c.id || c.accountNumber || c.email || c.applicationNumber || c.linkedUserId || 'cons'}-${cIdx}`} 
-                                    onClick={() => handleOpenConsumerModal(c, 'view')}
-                                    title="Click row to view complete consumer account details"
-                                    className={`transition-colors cursor-pointer ${
-                                      isDupAccount || isDupMeter || isDupPhone
-                                        ? 'bg-rose-950/40 hover:bg-rose-900/50'
-                                        : isPending 
-                                          ? 'bg-amber-950/25 hover:bg-amber-950/45' 
-                                          : 'bg-slate-900/90 hover:bg-slate-800/80'
-                                    }`}
-                                  >
-                                    {/* 1. Consumer Details */}
-                                    <td className="px-4 py-3.5 space-y-1">
-                                      <div className="flex items-center space-x-1.5">
-                                        <span className="font-bold text-[13px] text-white truncate max-w-[180px]" title={c.name}>{c.name}</span>
-                                        {isPending && (
-                                          <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 font-black text-[9px] uppercase tracking-wider shrink-0 shadow-2xs">
-                                            NEW
+                                  const rowNormStatus = normalizeConsumerStatus(c.status, Boolean(c.isDisconnected));
+                                  const rowHasActiveExt = isConsumerExtensionActive(c);
+                                  const rowHasPendingExt = c.extensionStatus === 'pending';
+                                  const rowDelinq =
+                                    rowNormStatus === 'Disconnection Notice' && !isPending
+                                      ? evaluateCanonicalAccountDelinquency(readings, c, c.consumerType || 'Residential')
+                                      : null;
+                                  const rowOverdueDays = rowDelinq?.maxDaysOverdue || c.gracePeriodOverdueDays || 0;
+
+                                  const statusLabel =
+                                    rowNormStatus === 'Disconnection Notice'
+                                      ? 'Disconnection Notice'
+                                      : rowNormStatus === 'disconnected'
+                                      ? 'Disconnected'
+                                      : isPending
+                                      ? rowGate?.latestRequest?.status === 'Installed'
+                                        ? rowGate.requiresWaterMeterIdFirst
+                                          ? 'Needs Meter ID'
+                                          : 'Ready for Account ID'
+                                        : rowNormStatus === 'installation_not_scheduled'
+                                        ? 'Install Not Scheduled'
+                                        : rowNormStatus === 'pending_installation' || (rowGate && !rowGate.allowed)
+                                        ? 'Waiting for Meter Install'
+                                        : 'Needs Account ID'
+                                      : rowNormStatus === 'active'
+                                      ? 'Active'
+                                      : rowNormStatus === 'blocked'
+                                      ? 'Blocked'
+                                      : 'Inactive';
+
+                                  const statusColorClass =
+                                    rowNormStatus === 'Disconnection Notice'
+                                      ? 'text-rose-400'
+                                      : rowNormStatus === 'disconnected'
+                                      ? 'text-rose-300'
+                                      : rowNormStatus === 'blocked'
+                                      ? 'text-rose-400'
+                                      : isPending
+                                      ? rowGate?.latestRequest?.status === 'Installed'
+                                        ? 'text-emerald-400'
+                                        : 'text-amber-400'
+                                      : rowNormStatus === 'active'
+                                      ? 'text-emerald-400'
+                                      : 'text-slate-400';
+
+                                  return (
+                                    <tr
+                                      key={`cons-row-${c.id || c.accountNumber || c.email || c.applicationNumber || c.linkedUserId || 'cons'}-${cIdx}`}
+                                      onClick={() => handleOpenConsumerModal(c, 'view')}
+                                      className={`transition-colors cursor-pointer ${
+                                        isDupAccount || isDupMeter || isDupPhone
+                                          ? 'bg-rose-950/35 hover:bg-rose-950/55'
+                                          : isPending
+                                          ? 'bg-amber-950/15 hover:bg-slate-800/70'
+                                          : 'hover:bg-slate-800/60'
+                                      }`}
+                                    >
+                                      {/* 1. Customer Name & Email */}
+                                      <td className="px-4 py-3.5">
+                                        <div className="flex items-center gap-2">
+                                          <span className="font-semibold text-sm text-white truncate max-w-[190px]" title={c.name}>
+                                            {c.name}
+                                          </span>
+                                          {isPending && (
+                                            <span className="text-[11px] font-semibold text-amber-400 shrink-0">
+                                              New
+                                            </span>
+                                          )}
+                                        </div>
+                                        <div className="text-xs text-slate-400 truncate max-w-[200px] mt-0.5" title={c.email}>
+                                          {c.email}
+                                        </div>
+                                      </td>
+
+                                      {/* 2. Official Account Number */}
+                                      <td className="px-3 py-3.5 whitespace-nowrap">
+                                        {!isPending ? (
+                                          <div className="space-y-0.5">
+                                            <span
+                                              onClick={(e) => e.stopPropagation()}
+                                              className="font-mono tabular-nums font-semibold text-xs text-sky-300 select-all cursor-copy"
+                                              title={`Account Number: ${c.accountNumber}`}
+                                            >
+                                              #{c.accountNumber}
+                                            </span>
+                                            {isDupAccount && (
+                                              <p className="text-[11px] font-semibold text-rose-400">
+                                                Duplicate account #
+                                              </p>
+                                            )}
+                                          </div>
+                                        ) : (
+                                          <span className="text-xs font-medium text-amber-300">
+                                            Not assigned yet
                                           </span>
                                         )}
-                                      </div>
-                                      <div className="font-mono text-[10px] text-slate-400 truncate max-w-[180px]" title={c.email}>
-                                        {c.email}
-                                      </div>
-                                      {c.applicationNumber && (
-                                        <div className="font-mono tabular-nums text-[10px] text-sky-400 truncate max-w-[180px]">
-                                          App: {c.applicationNumber}
-                                        </div>
-                                      )}
-                                    </td>
+                                      </td>
 
-                                    {/* 2. Official Account # (Strictly Unique) */}
-                                    <td className="px-3 py-3.5 whitespace-nowrap">
-                                      {!isPending ? (
-                                        <div className="space-y-1">
-                                          <span 
-                                            onClick={(e) => e.stopPropagation()}
-                                            className="font-mono font-bold text-xs text-white bg-slate-950 hover:bg-slate-800 px-2.5 py-1 rounded-lg border border-slate-700 inline-flex items-center gap-1.5 shadow-xs select-all transition-colors cursor-copy" 
-                                            title={`Official Account #: ${c.accountNumber}`}
-                                          >
-                                            <span className="text-sky-400 font-black text-[11px]">#</span>
-                                            <span className="tracking-wide font-black text-white">{c.accountNumber}</span>
-                                          </span>
-                                          {isDupAccount && (
-                                            <div className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-600 text-white text-[9px] font-black tracking-wider shadow-xs w-fit">
-                                              <AlertTriangle className="h-2.5 w-2.5 shrink-0" />
-                                              <span>DUPLICATE ACC #</span>
+                                      {/* 3. Water Meter Number */}
+                                      <td className="px-3 py-3.5 whitespace-nowrap">
+                                        {c.meterNumber && c.meterNumber !== 'Pending' && c.meterNumber !== 'UNASSIGNED' ? (
+                                          <div className="space-y-0.5">
+                                            <span className="font-mono tabular-nums font-medium text-xs text-slate-100">
+                                              {c.meterNumber}
+                                            </span>
+                                            {isDupMeter && (
+                                              <p className="text-[11px] font-semibold text-rose-400">
+                                                Duplicate meter #
+                                              </p>
+                                            )}
+                                          </div>
+                                        ) : (
+                                          <span className="text-xs text-slate-400">Unassigned</span>
+                                        )}
+                                      </td>
+
+                                      {/* 4. Account Type */}
+                                      <td className="px-3 py-3.5 whitespace-nowrap">
+                                        <div className="text-xs font-medium text-slate-200">
+                                          {c.consumerType || 'Residential'}
+                                        </div>
+                                        {c.consumerType === 'Commercial' && c.businessName && (
+                                          <div className="text-[11px] text-slate-400 truncate max-w-[130px]" title={c.businessName}>
+                                            {c.businessName}
+                                          </div>
+                                        )}
+                                      </td>
+
+                                      {/* 5. Phone Number */}
+                                      <td className="px-3 py-3.5 whitespace-nowrap">
+                                        <div className="font-mono tabular-nums text-xs text-slate-200">
+                                          {c.contactNumber || '—'}
+                                        </div>
+                                        {isDupPhone && (
+                                          <p className="text-[11px] font-semibold text-rose-400 mt-0.5">
+                                            Duplicate phone
+                                          </p>
+                                        )}
+                                      </td>
+
+                                      {/* 6. Barangay & Sitio */}
+                                      <td className="px-3 py-3.5" title={`${barangayDisplay} ${c.sitioZone || ''}`}>
+                                        <div className="font-medium text-xs text-slate-100 truncate max-w-[160px]">
+                                          {barangayDisplay}
+                                        </div>
+                                        {c.sitioZone && (
+                                          <div className="text-[11px] text-slate-400 truncate max-w-[160px] mt-0.5">
+                                            {c.sitioZone}
+                                          </div>
+                                        )}
+                                      </td>
+
+                                      {/* 7. Service Status */}
+                                      <td className="px-3 py-3.5 whitespace-nowrap">
+                                        <div className="space-y-0.5">
+                                          <div className={`text-xs font-semibold ${statusColorClass}`}>
+                                            {statusLabel}
+                                          </div>
+                                          {rowNormStatus === 'Disconnection Notice' && (
+                                            <div className="text-[11px] text-slate-400">
+                                              {rowHasActiveExt
+                                                ? `Extended until ${c.extensionGrantedUntil}`
+                                                : rowHasPendingExt
+                                                ? `Extension requested (${c.extensionDays || 5} days)`
+                                                : rowOverdueDays > 0
+                                                ? `${rowOverdueDays} days overdue`
+                                                : c.manualDisconnectionNotice
+                                                ? 'Issued by office'
+                                                : '2+ months unpaid'}
+                                            </div>
+                                          )}
+                                          {rowNormStatus !== 'Disconnection Notice' && (
+                                            <div className="text-[11px] text-slate-500">
+                                              {c.isRegistered ? 'Portal account active' : 'Walk-in record'}
                                             </div>
                                           )}
                                         </div>
-                                      ) : rowGate && !rowGate.allowed ? (
-                                        <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-950 border border-amber-500/40 text-amber-300 shadow-xs">
-                                          <Lock className="w-3 h-3 text-amber-400 shrink-0" />
-                                          <span className="font-bold text-amber-200 text-[11px] tracking-wide">
-                                            {rowGate.requiresWaterMeterIdFirst
-                                              ? 'Awaiting Water Meter ID'
-                                              : c.status === 'installation_not_scheduled'
-                                              ? 'Not Scheduled Yet'
-                                              : 'Awaiting Meter Install'}
-                                          </span>
-                                        </div>
-                                      ) : (
-                                        <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-500/40 text-amber-300 shadow-xs">
-                                          <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" />
-                                          <span className="font-bold text-amber-200 text-[11px] tracking-wide">Pending ID Issuance</span>
-                                        </div>
-                                      )}
-                                    </td>
+                                      </td>
 
-                                    {/* 3. Meter Tag Number (Strictly Unique) */}
-                                    <td className="px-3 py-3.5 whitespace-nowrap">
-                                      <div className="space-y-1.5">
-                                        <div className="flex items-center gap-1.5 text-[11px] font-mono font-bold">
-                                          <Gauge className="h-3.5 w-3.5 text-blue-400 shrink-0" />
-                                          <span className="text-slate-400 font-medium text-[10px]">Meter:</span>
-                                          {c.meterNumber && c.meterNumber !== 'Pending' && c.meterNumber !== 'UNASSIGNED' ? (
-                                            <span className="font-black text-slate-100">{c.meterNumber}</span>
-                                          ) : (
-                                            <span className="font-bold text-amber-300/90 bg-amber-950/40 px-1.5 py-0.5 rounded border border-amber-800/60 text-[10px]">
-                                              Pending Tag
-                                            </span>
-                                          )}
-                                        </div>
-                                        {isDupMeter && (
-                                          <div className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-600 text-white text-[8px] font-black w-fit">
-                                            <AlertTriangle className="h-2.5 w-2.5 shrink-0" />
-                                            <span>DUPLICATE METER TAG</span>
-                                          </div>
-                                        )}
-                                      </div>
-                                    </td>
-
-                                    {/* 4. Classification */}
-                                    <td className="px-3 py-3.5 text-center whitespace-nowrap">
-                                      <div className="inline-flex flex-col items-center justify-center">
-                                        <span className={`inline-flex items-center justify-center gap-1.5 text-[10px] font-black uppercase px-2.5 py-1 rounded-md border shadow-2xs min-w-[104px] ${
-                                          c.consumerType === 'Commercial'
-                                            ? 'bg-purple-950/60 text-purple-200 border-purple-700/70'
-                                            : 'bg-emerald-950/60 text-emerald-200 border-emerald-700/70'
-                                        }`}>
-                                          {c.consumerType === 'Commercial' ? (
-                                            <Building className="h-3 w-3 text-purple-400 shrink-0" />
-                                          ) : (
-                                            <Home className="h-3 w-3 text-emerald-400 shrink-0" />
-                                          )}
-                                          <span>{c.consumerType || 'Residential'}</span>
-                                        </span>
-                                        {c.consumerType === 'Commercial' && c.businessName && (
-                                          <span className="text-[10px] text-slate-400 font-medium truncate max-w-[120px] mt-0.5" title={c.businessName}>
-                                            {c.businessName}
-                                          </span>
-                                        )}
-                                      </div>
-                                    </td>
-
-                                    {/* 5. Phone (11 Digits) */}
-                                    <td className="px-3 py-3.5 whitespace-nowrap">
-                                      <div className="font-mono text-[11px] text-slate-200 font-bold flex items-center gap-1">
-                                        <Phone className="h-3 w-3 text-slate-400 shrink-0" />
-                                        <span>{c.contactNumber}</span>
-                                      </div>
-                                      {isDupPhone && (
-                                        <div className="mt-0.5 flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-600 text-white text-[8px] font-black w-fit">
-                                          <AlertTriangle className="h-2.5 w-2.5 shrink-0" />
-                                          <span>DUPLICATE PHONE</span>
-                                        </div>
-                                      )}
-                                    </td>
-
-                                    {/* 6. Barangay & Sitio */}
-                                    <td className="px-3 py-3.5" title={`${barangayDisplay} ${c.sitioZone || ''}`}>
-                                      <span className="font-semibold text-white truncate block max-w-[180px]">
-                                        {barangayDisplay}
-                                      </span>
-                                      {c.sitioZone && (
-                                        <span className="text-[10px] text-slate-400 block truncate max-w-[180px] mt-0.5 font-medium">
-                                          {c.sitioZone}
-                                        </span>
-                                      )}
-                                    </td>
-
-                                    {/* 7. Status */}
-                                    <td className="px-3 py-3.5 text-center whitespace-nowrap">
-                                      {(() => {
-                                        const rowNormStatus = normalizeConsumerStatus(c.status, Boolean(c.isDisconnected));
-                                        const rowHasActiveExt = isConsumerExtensionActive(c);
-                                        const rowHasPendingExt = c.extensionStatus === 'pending';
-                                        const rowDelinq =
-                                          rowNormStatus === 'Disconnection Notice' && !isPending
-                                            ? evaluateCanonicalAccountDelinquency(readings, c, c.consumerType || 'Residential')
-                                            : null;
-                                        const rowOverdueDays = rowDelinq?.maxDaysOverdue || c.gracePeriodOverdueDays || 0;
-                                        return (
-                                      <div className="flex flex-col items-center justify-center space-y-1">
-                                        <span className={`inline-block px-2.5 py-0.5 rounded text-[9px] font-black uppercase border shrink-0 ${
-                                          isPending
-                                            ? rowGate?.latestRequest?.status === 'Installed'
-                                              ? 'bg-emerald-950/60 text-emerald-300 border-emerald-700/70'
-                                              : 'bg-amber-500/20 text-amber-300 border-amber-500/40 shadow-xs'
-                                            : rowNormStatus === 'Disconnection Notice'
-                                            ? 'bg-rose-700 text-white border-rose-800 shadow-xs ring-1 ring-rose-500 font-black'
-                                            : rowNormStatus === 'disconnected'
-                                            ? 'bg-slate-950 text-rose-300 border-rose-700/70 font-black'
-                                            : rowNormStatus === 'blocked'
-                                            ? 'bg-rose-950/60 text-rose-300 border-rose-800/60'
-                                            : rowNormStatus === 'active'
-                                            ? 'bg-emerald-950/60 text-emerald-300 border-emerald-800/60'
-                                            : 'bg-slate-800 text-slate-300 border-slate-700'
-                                        }`}>
-                                          {rowNormStatus === 'Disconnection Notice'
-                                            ? 'DISCONNECTION NOTICE'
-                                            : rowNormStatus === 'disconnected'
-                                            ? 'DISCONNECTED'
-                                            : isPending
-                                            ? rowGate?.latestRequest?.status === 'Installed'
-                                              ? 'INSTALLED · VALIDATE'
-                                              : rowNormStatus === 'installation_not_scheduled'
-                                              ? 'NOT SCHEDULED'
-                                              : rowNormStatus === 'pending_installation' || (rowGate && !rowGate.allowed)
-                                              ? 'PENDING INSTALL'
-                                              : 'PENDING ID'
-                                            : rowNormStatus.toUpperCase()}
-                                        </span>
-                                        {rowNormStatus === 'Disconnection Notice' && (
-                                          rowHasActiveExt ? (
-                                            <span className="text-[8px] font-black text-emerald-300 bg-emerald-950/70 border border-emerald-700/60 px-1.5 py-0.5 rounded block uppercase tracking-tight">
-                                              Ext. until {c.extensionGrantedUntil}
-                                            </span>
-                                          ) : rowHasPendingExt ? (
-                                            <span className="text-[8px] font-black text-amber-300 bg-amber-950/70 border border-amber-700/60 px-1.5 py-0.5 rounded block uppercase tracking-tight">
-                                              Ext. Requested ({c.extensionDays || 5}d)
-                                            </span>
-                                          ) : (
-                                            <span className="text-[8px] font-black text-rose-400 block uppercase tracking-tight">
-                                              {rowOverdueDays > 0
-                                                ? `${rowOverdueDays}d Overdue`
-                                                : c.manualDisconnectionNotice
-                                                  ? 'Admin Notice'
-                                                  : '60+ Days Overdue'}
-                                            </span>
-                                          )
-                                        )}
-                                        <span className={`text-[9px] font-bold shrink-0 ${c.isRegistered ? 'text-emerald-400' : 'text-slate-400'}`}>
-                                          {c.isRegistered ? '• Registered' : '• Offline'}
-                                        </span>
-                                      </div>
-                                        );
-                                      })()}
-                                    </td>
-
-                                    {/* 8. Actions */}
-                                    <td className="px-4 py-3.5 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
-                                      <div className="flex items-center justify-end space-x-1.5 shrink-0">
-                                        {isPending ? (
-                                          rowGate && !rowGate.allowed ? (
-                                            <>
-                                              {rowGate.latestRequest ? (
-                                                <button
-                                                  type="button"
-                                                  onClick={(e) => {
-                                                    e.stopPropagation();
-                                                    setActiveTab('meters');
-                                                    setMetersSubTab('installations');
-                                                    setSelectedInstallationRequestId(rowGate.latestRequest!.id);
-                                                  }}
-                                                  className={`px-2.5 py-1.5 font-bold rounded-lg text-xs flex items-center space-x-1 transition shadow-sm cursor-pointer shrink-0 whitespace-nowrap ${
-                                                    rowGate.requiresWaterMeterIdFirst
-                                                      ? 'bg-indigo-600 hover:bg-indigo-500 text-white'
-                                                      : 'bg-sky-600 hover:bg-sky-500 text-white'
-                                                  }`}
-                                                  title={
-                                                    rowGate.requiresWaterMeterIdFirst
-                                                      ? 'Issue physical Water Meter ID in Water Meters first before assigning Account # and Meter Tag #'
-                                                      : 'Manage Water Meter Installation Schedule first'
-                                                  }
-                                                >
-                                                  <Wrench className="h-3.5 w-3.5 text-white shrink-0" />
-                                                  <span>{rowGate.requiresWaterMeterIdFirst ? 'Issue Meter ID' : 'Manage Install'}</span>
-                                                </button>
-                                              ) : (
-                                                <button
-                                                  type="button"
-                                                  onClick={(e) => {
-                                                    e.stopPropagation();
-                                                    handleOpenConsumerModal(c, 'issue_ids');
-                                                  }}
-                                                  className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-amber-300 border border-amber-500/40 font-bold rounded-lg text-xs flex items-center space-x-1 transition cursor-pointer shrink-0 whitespace-nowrap"
-                                                  title="Installation not yet confirmed — ID issuance locked"
-                                                >
-                                                  <Lock className="h-3.5 w-3.5 text-amber-400 shrink-0" />
-                                                  <span>IDs Locked</span>
-                                                </button>
-                                              )}
+                                      {/* 8. Clear Staff Actions */}
+                                      <td className="px-4 py-3.5 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                                        <div className="flex items-center justify-end gap-1.5">
+                                          {isPending ? (
+                                            rowGate && !rowGate.allowed ? (
+                                              <>
+                                                {rowGate.latestRequest ? (
+                                                  <button
+                                                    type="button"
+                                                    onClick={(e) => {
+                                                      e.stopPropagation();
+                                                      setActiveTab('meters');
+                                                      setMetersSubTab('installations');
+                                                      setSelectedInstallationRequestId(rowGate.latestRequest!.id);
+                                                    }}
+                                                    className="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white font-semibold rounded-lg text-xs transition cursor-pointer whitespace-nowrap"
+                                                  >
+                                                    {rowGate.requiresWaterMeterIdFirst ? 'Assign Meter ID' : 'Schedule Install'}
+                                                  </button>
+                                                ) : (
+                                                  <button
+                                                    type="button"
+                                                    onClick={(e) => {
+                                                      e.stopPropagation();
+                                                      handleOpenConsumerModal(c, 'view');
+                                                    }}
+                                                    className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-semibold rounded-lg text-xs transition cursor-pointer whitespace-nowrap"
+                                                  >
+                                                    Open
+                                                  </button>
+                                                )}
+                                              </>
+                                            ) : (
                                               <button
                                                 type="button"
                                                 onClick={(e) => {
                                                   e.stopPropagation();
-                                                  handleOpenConsumerModal(c, 'view');
+                                                  handleOpenConsumerModal(c, 'issue_ids');
                                                 }}
-                                                className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-bold rounded-lg text-xs flex items-center space-x-1 transition cursor-pointer shrink-0 whitespace-nowrap"
-                                                title="View Consumer Details"
+                                                className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold rounded-lg text-xs transition cursor-pointer whitespace-nowrap"
                                               >
-                                                <Eye className="h-3.5 w-3.5 shrink-0" />
-                                                <span>View</span>
+                                                Assign Account ID
+                                              </button>
+                                            )
+                                          ) : (
+                                            <button
+                                              type="button"
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                handleOpenConsumerModal(c, 'view');
+                                              }}
+                                              className="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white font-semibold rounded-lg text-xs transition cursor-pointer whitespace-nowrap"
+                                            >
+                                              Open
+                                            </button>
+                                          )}
+
+                                          {rowNormStatus === 'Disconnection Notice' && (
+                                            <>
+                                              <button
+                                                type="button"
+                                                onClick={(e) => {
+                                                  e.stopPropagation();
+                                                  setExtensionModalConsumer(c);
+                                                  setExtensionModalDays(5);
+                                                  setExtensionModalReason('Promissory agreement for payment release');
+                                                }}
+                                                className="px-2.5 py-1.5 bg-slate-800 hover:bg-amber-600/20 text-amber-300 border border-slate-700 hover:border-amber-500/40 font-semibold rounded-lg text-xs transition cursor-pointer"
+                                                title="Give extra days to pay"
+                                              >
+                                                Extend
+                                              </button>
+                                              <button
+                                                type="button"
+                                                onClick={(e) => {
+                                                  e.stopPropagation();
+                                                  setDisconnectModalConsumer(c);
+                                                  setDisconnectModalReason('Unpaid water bills exceeding 2 months');
+                                                }}
+                                                className="px-2.5 py-1.5 bg-slate-800 hover:bg-rose-600/20 text-rose-300 border border-slate-700 hover:border-rose-500/40 font-semibold rounded-lg text-xs transition cursor-pointer"
+                                                title="Disconnect water service"
+                                              >
+                                                Disconnect
                                               </button>
                                             </>
-                                          ) : (
-                                            <button 
-                                              onClick={(e) => {
-                                                e.stopPropagation();
-                                                handleOpenConsumerModal(c, 'issue_ids');
-                                              }}
-                                              className="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-lg text-xs flex items-center space-x-1 transition shadow-sm cursor-pointer shrink-0 whitespace-nowrap"
-                                              title="Issue Official Account Number & Meter Tag Number"
-                                            >
-                                              <ShieldCheck className="h-3.5 w-3.5 text-white shrink-0" />
-                                              <span className="text-white font-bold">Issue IDs</span>
-                                            </button>
-                                          )
-                                        ) : (
-                                          <button 
-                                            onClick={(e) => {
-                                              e.stopPropagation();
-                                              handleOpenConsumerModal(c, 'view');
-                                            }}
-                                            className="px-2.5 py-1.5 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-lg text-xs flex items-center space-x-1 transition shadow-sm cursor-pointer shrink-0 whitespace-nowrap"
-                                            title="View Consumer Details"
-                                          >
-                                            <Eye className="h-3.5 w-3.5 text-white shrink-0" />
-                                            <span className="text-white font-bold">View</span>
-                                          </button>
-                                        )}
+                                          )}
 
-                                        {/* Disconnection Notice: Extend & Disconnect Buttons */}
-                                        {normalizeConsumerStatus(c.status, Boolean(c.isDisconnected)) === 'Disconnection Notice' && (
-                                          <>
+                                          {rowNormStatus === 'disconnected' && (
                                             <button
                                               type="button"
                                               onClick={(e) => {
                                                 e.stopPropagation();
-                                                setExtensionModalConsumer(c);
-                                                setExtensionModalDays(5);
-                                                setExtensionModalReason('Promissory agreement for payment release');
+                                                const res = reconnectAccount(c.accountNumber, currentUser.name);
+                                                if (res.success && res.updatedConsumer) {
+                                                  setConsumers(prev =>
+                                                    prev.map(item =>
+                                                      String(item.accountNumber || '').replace(/^#/, '').trim().toUpperCase() ===
+                                                      String(res.updatedConsumer!.accountNumber || '').replace(/^#/, '').trim().toUpperCase()
+                                                        ? res.updatedConsumer!
+                                                        : item
+                                                    )
+                                                  );
+                                                  setMeters(mockDb.getMeters());
+                                                  toast.success('Account Reconnected', res.message);
+                                                } else {
+                                                  toast.error('Reconnection Error', res.message);
+                                                }
                                               }}
-                                              className="px-2 py-1.5 bg-amber-600/20 hover:bg-amber-600 text-amber-300 hover:text-white font-bold rounded-lg text-xs flex items-center space-x-1 transition border border-amber-500/40 cursor-pointer shrink-0"
-                                              title="Grant extension of days"
+                                              className="px-2.5 py-1.5 bg-emerald-600/20 hover:bg-emerald-600 text-emerald-300 hover:text-white border border-emerald-500/40 font-semibold rounded-lg text-xs transition cursor-pointer"
+                                              title="Reconnect water service"
                                             >
-                                              <Clock className="h-3.5 w-3.5 shrink-0" />
-                                              <span>Extend</span>
+                                              Reconnect
                                             </button>
+                                          )}
+
+                                          {rowNormStatus === 'disconnected' && c.isAvailableForAssumption && (
                                             <button
                                               type="button"
                                               onClick={(e) => {
                                                 e.stopPropagation();
-                                                setDisconnectModalConsumer(c);
-                                                setDisconnectModalReason('Unpaid water bills exceeding 2 months');
+                                                setAssumeModalConsumer(c);
+                                                setAssumeFormName('');
+                                                setAssumeFormPhone('');
+                                                setAssumeFormEmail('');
+                                                setAssumeFormAddress(c.address || '');
+                                                setAssumeFormNewAccount(`ACC-2026-${Math.floor(1000 + Math.random() * 9000)}`);
                                               }}
-                                              className="px-2 py-1.5 bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white font-bold rounded-lg text-xs flex items-center space-x-1 transition border border-rose-500/40 cursor-pointer shrink-0"
-                                              title="Disconnect water service connection"
+                                              className="px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold rounded-lg text-xs transition cursor-pointer"
+                                              title="Transfer inactive line to a new customer"
                                             >
-                                              <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
-                                              <span>Cut</span>
+                                              Transfer
                                             </button>
-                                          </>
-                                        )}
+                                          )}
 
-                                        {/* Disconnected: Reconnect Button + 6+ Months Assume Account Button */}
-                                        {normalizeConsumerStatus(c.status, Boolean(c.isDisconnected)) === 'disconnected' && (
                                           <button
                                             type="button"
                                             onClick={(e) => {
                                               e.stopPropagation();
-                                              const res = reconnectAccount(c.accountNumber, currentUser.name);
-                                              if (res.success && res.updatedConsumer) {
-                                                setConsumers(prev =>
-                                                  prev.map(item =>
-                                                    String(item.accountNumber || '').replace(/^#/, '').trim().toUpperCase() ===
-                                                    String(res.updatedConsumer!.accountNumber || '').replace(/^#/, '').trim().toUpperCase()
-                                                      ? res.updatedConsumer!
-                                                      : item
-                                                  )
-                                                );
-                                                setMeters(mockDb.getMeters());
-                                                toast.success('Account Reconnected', res.message);
-                                              } else {
-                                                toast.error('Reconnection Error', res.message);
-                                              }
+                                              handleDeleteConsumer(c);
                                             }}
-                                            className="px-2 py-1.5 bg-emerald-600/20 hover:bg-emerald-600 text-emerald-300 hover:text-white font-bold rounded-lg text-xs flex items-center space-x-1 transition border border-emerald-500/40 cursor-pointer shrink-0"
-                                            title="Reconnect water service & reactivate meter"
+                                            className="p-1.5 text-slate-400 hover:text-rose-400 hover:bg-rose-950/40 rounded-lg transition cursor-pointer"
+                                            title="Delete customer record"
+                                            aria-label={`Delete ${c.name}`}
                                           >
-                                            <RotateCcw className="h-3.5 w-3.5 shrink-0" />
-                                            <span>Reconnect</span>
+                                            <Trash2 className="h-4 w-4" />
                                           </button>
-                                        )}
-                                        {normalizeConsumerStatus(c.status, Boolean(c.isDisconnected)) === 'disconnected' && c.isAvailableForAssumption && (
-                                          <button
-                                            type="button"
-                                            onClick={(e) => {
-                                              e.stopPropagation();
-                                              setAssumeModalConsumer(c);
-                                              setAssumeFormName('');
-                                              setAssumeFormPhone('');
-                                              setAssumeFormEmail('');
-                                              setAssumeFormAddress(c.address || '');
-                                              setAssumeFormNewAccount(`ACC-2026-${Math.floor(1000 + Math.random() * 9000)}`);
-                                            }}
-                                            className="px-2 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-lg text-xs flex items-center space-x-1 transition shadow-xs cursor-pointer shrink-0"
-                                            title="Assume Account (Inactive 6+ months) - Transfer Name and Line"
-                                          >
-                                            <UserCheck className="h-3.5 w-3.5 shrink-0" />
-                                            <span>Assume</span>
-                                          </button>
-                                        )}
-
-                                        <button 
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            handleDeleteConsumer(c);
-                                          }}
-                                          className="px-2.5 py-1.5 bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white font-bold rounded-lg text-xs flex items-center space-x-1 transition border border-rose-500/30 cursor-pointer shrink-0 whitespace-nowrap"
-                                          title={`Delete Consumer Record`}
-                                        >
-                                          <Trash2 className="h-3.5 w-3.5 shrink-0" />
-                                          <span className="font-bold">Delete</span>
-                                        </button>
-                                      </div>
-                                    </td>
-                                  </tr>
-                                );
-                              });
-                            })()}
+                                        </div>
+                                      </td>
+                                    </tr>
+                                  );
+                                });
+                              })()}
                             </tbody>
                           </table>
                         </div>
+
                         <TablePagination
                           currentPage={Math.min(consumerPage, Math.max(1, Math.ceil(filteredConsumers.length / 10)))}
                           totalItems={filteredConsumers.length}
                           pageSize={10}
                           onPageChange={setConsumerPage}
-                          itemName="consumer accounts"
+                          itemName="customers"
                         />
                       </div>
                     )}
@@ -9456,46 +9236,54 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
 
           {/* 4. WATER METER REGISTRATION, INVENTORY & NEW CONSUMER INSTALLATIONS */}
           {activeTab === 'meters' && (
-            <div className="space-y-6 animate-fade-in" id="meters-tab">
+            <div className="space-y-5 animate-fade-in" id="meters-tab">
               {/* Sub-Module Segmented Navigation */}
-              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-2 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2 shadow-lg">
-                <div className="flex flex-wrap items-center gap-1.5">
+              <div className="bg-slate-900 border border-slate-800 rounded-xl p-1.5 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1">
                   <button
                     type="button"
                     onClick={() => handleMetersSubTabChange('inventory')}
-                    className={`px-4 py-2.5 rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0 ${
+                    className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0 ${
                       metersSubTab === 'inventory'
-                        ? 'bg-blue-600 text-white shadow-sm'
-                        : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                        ? 'bg-blue-600 text-white shadow-xs'
+                        : 'text-slate-400 hover:bg-slate-800/80 hover:text-white'
                     }`}
                   >
-                    <Gauge className="h-4 w-4 shrink-0" />
-                    <span>Physical Meter Inventory &amp; Status</span>
-                    <span className="font-mono tabular-nums text-[11px] opacity-85">({meters.length})</span>
+                    <Gauge className="h-3.5 w-3.5 shrink-0" />
+                    <span>Physical Meter Inventory</span>
+                    <span className="font-mono tabular-nums text-[11px] opacity-80">
+                      {meters.length}
+                    </span>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => handleMetersSubTabChange('installations')}
-                    className={`px-4 py-2.5 rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0 ${
+                    className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0 ${
                       metersSubTab === 'installations'
-                        ? 'bg-blue-600 text-white shadow-sm'
-                        : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                        ? 'bg-blue-600 text-white shadow-xs'
+                        : 'text-slate-400 hover:bg-slate-800/80 hover:text-white'
                     }`}
                   >
-                    <Wrench className="h-4 w-4 shrink-0" />
+                    <Wrench className="h-3.5 w-3.5 shrink-0" />
                     <span>Installation Requests &amp; Meter ID Issuance</span>
-                    <span className="font-mono tabular-nums text-[11px] opacity-85">({installationRequests.length})</span>
+                    <span className="font-mono tabular-nums text-[11px] opacity-80">
+                      {installationRequests.length}
+                    </span>
                     {pendingInstallationsCount > 0 && (
-                      <span className="px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 font-mono tabular-nums font-black text-[10px]">
-                        {pendingInstallationsCount} action
+                      <span
+                        className={`font-mono tabular-nums text-[11px] font-semibold ${
+                          metersSubTab === 'installations' ? 'text-amber-200' : 'text-amber-400'
+                        }`}
+                      >
+                        · {pendingInstallationsCount} pending
                       </span>
                     )}
                   </button>
                 </div>
 
-                <div className="text-[11px] text-slate-400 px-2 hidden lg:block">
-                  Water Meters issues Water Meter IDs only · Account &amp; Tag Numbers are issued in Consumers.
+                <div className="text-[11px] text-slate-400 px-2.5 hidden lg:block">
+                  Water Meters issues physical Water Meter IDs · Account &amp; Tag # are issued in Consumers
                 </div>
               </div>
 
@@ -9512,185 +9300,208 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                 />
               ) : (
                 <>
-                  {/* Header */}
-                  <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 shadow-xl flex flex-col md:flex-row md:items-center justify-between gap-4">
-                    <div className="flex items-center space-x-3.5">
-                      <div className="p-3 bg-blue-950/60 text-blue-400 rounded-2xl border border-blue-800/70">
-                        <Gauge className="h-6 w-6" />
+                  {/* Unified Inventory Header + 6-Column Interactive Status Filter Ribbon */}
+                  <div className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
+                    <div className="p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                      <div className="space-y-1 min-w-0">
+                        <h3 className="text-base sm:text-lg font-bold text-white tracking-tight">
+                          Water Meter Hardware Inventory
+                        </h3>
+                        <p className="text-xs text-slate-400 leading-relaxed max-w-2xl">
+                          Track physical water meter serial numbers, official meter tag assignments, manufacturer models, and linked consumer accounts.
+                        </p>
                       </div>
-                      <div>
-                        <h3 className="text-base sm:text-lg font-black text-white uppercase tracking-wider font-sans">Mechanical Water Meter Catalog &amp; Hardware Inventory</h3>
-                        <p className="text-xs text-slate-400 font-medium mt-0.5">Track physical serial numbers, official meter tag numbers, hardware brands, and linked consumer accounts</p>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setShowAddMeter(!showAddMeter)}
+                          className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white font-semibold rounded-lg text-xs transition inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                          <span>{showAddMeter ? 'Close Form' : 'Register Mechanical Meter'}</span>
+                        </button>
                       </div>
                     </div>
 
-                    <div className="flex items-center space-x-2.5">
+                    {/* 6-Column Hairline-Divided Interactive Filter Strip */}
+                    <div className="border-t border-slate-800 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 divide-y sm:divide-y-0 sm:divide-x divide-slate-800">
                       <button
                         type="button"
-                        onClick={() => setShowAddMeter(!showAddMeter)}
-                        className="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs uppercase tracking-wider transition flex items-center space-x-2 shadow-xs cursor-pointer active:scale-95 whitespace-nowrap shrink-0"
+                        onClick={() => setMeterStatusFilter('all')}
+                        className={`px-4 py-3 text-left transition cursor-pointer ${
+                          meterStatusFilter === 'all'
+                            ? 'bg-slate-800/60 shadow-[inset_0_-2px_0_0_#3b82f6]'
+                            : 'hover:bg-slate-800/35'
+                        }`}
                       >
-                        <Plus className="h-4 w-4" />
-                        <span>{showAddMeter ? 'Close Form' : 'Register Mechanical Meter'}</span>
+                        <span className="text-xs font-medium text-slate-400 block">Total Meters</span>
+                        <span className="text-xl font-bold font-mono tabular-nums text-white mt-0.5 block leading-tight">
+                          {meters.length}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setMeterStatusFilter('active')}
+                        className={`px-4 py-3 text-left transition cursor-pointer ${
+                          meterStatusFilter === 'active'
+                            ? 'bg-emerald-950/25 shadow-[inset_0_-2px_0_0_#10b981]'
+                            : 'hover:bg-slate-800/35'
+                        }`}
+                      >
+                        <span className="text-xs font-medium text-emerald-400/90 block">Active</span>
+                        <span className="text-xl font-bold font-mono tabular-nums text-emerald-300 mt-0.5 block leading-tight">
+                          {meters.filter(m => m.status === 'active').length}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setMeterStatusFilter('unassigned')}
+                        className={`px-4 py-3 text-left transition cursor-pointer ${
+                          meterStatusFilter === 'unassigned'
+                            ? 'bg-sky-950/25 shadow-[inset_0_-2px_0_0_#0ea5e9]'
+                            : 'hover:bg-slate-800/35'
+                        }`}
+                      >
+                        <span className="text-xs font-medium text-sky-400/90 block">Pending IDs</span>
+                        <span className="text-xl font-bold font-mono tabular-nums text-sky-300 mt-0.5 block leading-tight">
+                          {meters.filter(m => m.status === 'unassigned').length}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setMeterStatusFilter('inactive')}
+                        className={`px-4 py-3 text-left transition cursor-pointer ${
+                          meterStatusFilter === 'inactive'
+                            ? 'bg-slate-800/70 shadow-[inset_0_-2px_0_0_#94a3b8]'
+                            : 'hover:bg-slate-800/35'
+                        }`}
+                      >
+                        <span className="text-xs font-medium text-slate-400 block">Inactive</span>
+                        <span className="text-xl font-bold font-mono tabular-nums text-slate-200 mt-0.5 block leading-tight">
+                          {meters.filter(m => m.status === 'inactive').length}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setMeterStatusFilter('damaged')}
+                        className={`px-4 py-3 text-left transition cursor-pointer ${
+                          meterStatusFilter === 'damaged'
+                            ? 'bg-rose-950/25 shadow-[inset_0_-2px_0_0_#f43f5e]'
+                            : 'hover:bg-slate-800/35'
+                        }`}
+                      >
+                        <span className="text-xs font-medium text-rose-400/90 block">Damaged</span>
+                        <span className="text-xl font-bold font-mono tabular-nums text-rose-300 mt-0.5 block leading-tight">
+                          {meters.filter(m => m.status === 'damaged').length}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setMeterStatusFilter('maintenance')}
+                        className={`px-4 py-3 text-left transition cursor-pointer ${
+                          meterStatusFilter === 'maintenance'
+                            ? 'bg-amber-950/25 shadow-[inset_0_-2px_0_0_#f59e0b]'
+                            : 'hover:bg-slate-800/35'
+                        }`}
+                      >
+                        <span className="text-xs font-medium text-amber-400/90 block">Maintenance</span>
+                        <span className="text-xl font-bold font-mono tabular-nums text-amber-300 mt-0.5 block leading-tight">
+                          {meters.filter(m => m.status === 'maintenance').length}
+                        </span>
                       </button>
                     </div>
                   </div>
 
                   {/* Add Meter Form */}
                   {showAddMeter && (
-                    <form onSubmit={handleCreateMeter} className="bg-slate-900 border border-blue-500/40 p-6 rounded-3xl shadow-2xl space-y-4 max-w-4xl animate-slide-down">
+                    <form
+                      onSubmit={handleCreateMeter}
+                      className="bg-slate-900 border border-blue-500/40 p-5 rounded-xl space-y-4 max-w-4xl animate-slide-down"
+                    >
                       <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-                        <h4 className="text-sm font-bold uppercase text-white flex items-center gap-2">
-                          <Plus className="w-4 h-4 text-blue-400" />
+                        <h4 className="text-sm font-semibold text-white">
                           Register New Water Meter Hardware
                         </h4>
-                        <span className="text-[11px] text-slate-400 font-medium">Water Meters Hardware Registry</span>
+                        <span className="text-xs text-slate-400">Hardware Catalog Entry</span>
                       </div>
                       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                         <div>
-                          <label className="block text-xs font-bold text-slate-300 uppercase mb-1">Meter Tag Number *</label>
-                          <input 
-                            type="text" 
+                          <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                            Meter Tag Number <span className="text-rose-400">*</span>
+                          </label>
+                          <input
+                            type="text"
                             required
                             placeholder="e.g. MT-8844"
                             value={newMeter.meterNumber}
                             onChange={(e) => setNewMeter({ ...newMeter, meterNumber: e.target.value })}
-                            className="w-full bg-slate-950 border border-slate-800 rounded-xl py-2 px-3 text-xs font-mono tabular-nums font-medium text-slate-100 placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                            className="w-full bg-slate-950 border border-slate-800 rounded-lg py-2 px-3 text-xs font-mono tabular-nums text-slate-100 placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                           />
                         </div>
                         <div>
-                          <label className="block text-xs font-bold text-slate-300 uppercase mb-1">Water Meter Serial Number *</label>
-                          <input 
-                            type="text" 
+                          <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                            Water Meter Serial Number <span className="text-rose-400">*</span>
+                          </label>
+                          <input
+                            type="text"
                             required
                             placeholder="e.g. SN-TWD-2026-0001"
                             value={newMeter.serialNumber}
                             onChange={(e) => setNewMeter({ ...newMeter, serialNumber: e.target.value })}
-                            className="w-full bg-slate-950 border border-slate-800 rounded-xl py-2 px-3 text-xs font-mono tabular-nums font-medium text-slate-100 placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                            className="w-full bg-slate-950 border border-slate-800 rounded-lg py-2 px-3 text-xs font-mono tabular-nums text-slate-100 placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                           />
                         </div>
                         <div>
-                          <label className="block text-xs font-bold text-slate-300 uppercase mb-1">Manufacturer / Brand *</label>
-                          <input 
-                            type="text" 
+                          <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                            Manufacturer / Brand <span className="text-rose-400">*</span>
+                          </label>
+                          <input
+                            type="text"
                             required
-                            placeholder="e.g. NBI WaterTech / Kent"
+                            placeholder="e.g. NBI WaterTech / EVER"
                             value={newMeter.brand}
                             onChange={(e) => setNewMeter({ ...newMeter, brand: e.target.value })}
-                            className="w-full bg-slate-950 border border-slate-800 rounded-xl py-2 px-3 text-xs font-medium text-slate-100 placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                            className="w-full bg-slate-950 border border-slate-800 rounded-lg py-2 px-3 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                           />
                         </div>
                         <div>
-                          <label className="block text-xs font-bold text-slate-300 uppercase mb-1">Linked Account Number</label>
-                          <input 
-                            type="text" 
+                          <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                            Linked Account Number
+                          </label>
+                          <input
+                            type="text"
                             placeholder="e.g. BRG-01-1001 (optional)"
                             value={newMeter.linkedAccountNumber}
                             onChange={(e) => setNewMeter({ ...newMeter, linkedAccountNumber: e.target.value })}
-                            className="w-full bg-slate-950 border border-slate-800 rounded-xl py-2 px-3 text-xs font-mono tabular-nums font-medium text-slate-100 placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                            className="w-full bg-slate-950 border border-slate-800 rounded-lg py-2 px-3 text-xs font-mono tabular-nums text-slate-100 placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                           />
                         </div>
                       </div>
-                      <div className="flex justify-end space-x-2 pt-3 border-t border-slate-800">
-                        <button 
-                          type="button" 
-                          onClick={() => setShowAddMeter(false)} 
-                          className="px-4 py-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-xl text-xs font-bold text-slate-300 transition cursor-pointer whitespace-nowrap shrink-0"
+                      <div className="flex justify-end gap-2 pt-3 border-t border-slate-800">
+                        <button
+                          type="button"
+                          onClick={() => setShowAddMeter(false)}
+                          className="px-4 py-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg text-xs font-semibold text-slate-300 transition cursor-pointer whitespace-nowrap shrink-0"
                         >
                           Cancel
                         </button>
-                        <button 
-                          type="submit" 
-                          className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition shadow-xs cursor-pointer active:scale-95 whitespace-nowrap shrink-0"
+                        <button
+                          type="submit"
+                          className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0"
                         >
-                          Insert Water Meter
+                          Save Water Meter
                         </button>
                       </div>
                     </form>
                   )}
 
-                  {/* Meter Summary & Filter Chips */}
-                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-                    <button
-                      type="button"
-                      onClick={() => setMeterStatusFilter('all')}
-                      className={`p-3.5 rounded-2xl border text-left transition cursor-pointer ${
-                        meterStatusFilter === 'all'
-                          ? 'bg-slate-800 border-blue-500 ring-2 ring-blue-500/20 shadow-md'
-                          : 'bg-slate-900 border-slate-800 hover:bg-slate-800/80'
-                      }`}
-                    >
-                      <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 block">Total Meters</span>
-                      <span className="text-xl sm:text-2xl font-black font-mono tabular-nums text-white">{meters.length}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setMeterStatusFilter('active')}
-                      className={`p-3.5 rounded-2xl border text-left transition cursor-pointer ${
-                        meterStatusFilter === 'active'
-                          ? 'bg-emerald-950/80 border-emerald-500 ring-2 ring-emerald-500/20 shadow-md'
-                          : 'bg-emerald-950/40 border-emerald-900/60 hover:bg-emerald-900/50'
-                      }`}
-                    >
-                      <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-400 block">Active</span>
-                      <span className="text-xl sm:text-2xl font-black font-mono tabular-nums text-emerald-300">{meters.filter(m => m.status === 'active').length}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setMeterStatusFilter('unassigned')}
-                      className={`p-3.5 rounded-2xl border text-left transition cursor-pointer ${
-                        meterStatusFilter === 'unassigned'
-                          ? 'bg-sky-950/80 border-sky-500 ring-2 ring-sky-500/20 shadow-md'
-                          : 'bg-sky-950/40 border-sky-900/60 hover:bg-sky-900/50'
-                      }`}
-                    >
-                      <span className="text-[11px] font-bold uppercase tracking-wider text-sky-400 block">Pending IDs</span>
-                      <span className="text-xl sm:text-2xl font-black font-mono tabular-nums text-sky-300">{meters.filter(m => m.status === 'unassigned').length}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setMeterStatusFilter('inactive')}
-                      className={`p-3.5 rounded-2xl border text-left transition cursor-pointer ${
-                        meterStatusFilter === 'inactive'
-                          ? 'bg-slate-800 border-slate-400 ring-2 ring-slate-400/20 shadow-md'
-                          : 'bg-slate-900/90 border-slate-700/80 hover:bg-slate-800/70'
-                      }`}
-                    >
-                      <span className="text-[11px] font-bold uppercase tracking-wider text-slate-300 block">Inactive</span>
-                      <span className="text-xl sm:text-2xl font-black font-mono tabular-nums text-slate-200">{meters.filter(m => m.status === 'inactive').length}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setMeterStatusFilter('damaged')}
-                      className={`p-3.5 rounded-2xl border text-left transition cursor-pointer ${
-                        meterStatusFilter === 'damaged'
-                          ? 'bg-rose-950/80 border-rose-500 ring-2 ring-rose-500/20 shadow-md'
-                          : 'bg-rose-950/40 border-rose-900/60 hover:bg-rose-900/50'
-                      }`}
-                    >
-                      <span className="text-[11px] font-bold uppercase tracking-wider text-rose-400 block">Damaged</span>
-                      <span className="text-xl sm:text-2xl font-black font-mono tabular-nums text-rose-300">{meters.filter(m => m.status === 'damaged').length}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setMeterStatusFilter('maintenance')}
-                      className={`p-3.5 rounded-2xl border text-left transition cursor-pointer ${
-                        meterStatusFilter === 'maintenance'
-                          ? 'bg-amber-950/80 border-amber-500 ring-2 ring-amber-500/20 shadow-md'
-                          : 'bg-amber-950/40 border-amber-900/60 hover:bg-amber-900/50'
-                      }`}
-                    >
-                      <span className="text-[11px] font-bold uppercase tracking-wider text-amber-400 block">Maintenance</span>
-                      <span className="text-xl sm:text-2xl font-black font-mono tabular-nums text-amber-300">{meters.filter(m => m.status === 'maintenance').length}</span>
-                    </button>
-                  </div>
-
-                  {/* Search and Filters Bar & Meter List Table */}
+                  {/* Unified Search Toolbar & Hardware Ledger Table */}
                   {(() => {
                     const filteredMetersList = meters
                       .filter((m) => {
@@ -9720,32 +9531,33 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                     const paginatedMeters = filteredMetersList.slice((safeMeterPage - 1) * 10, safeMeterPage * 10);
 
                     return (
-                      <>
-                        <div className="bg-slate-900 border border-slate-800 p-4 rounded-2xl shadow-xl flex flex-col sm:flex-row items-center gap-3">
-                          <div className="flex-1 w-full">
+                      <div className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
+                        {/* Search & Filter Row */}
+                        <div className="p-4 border-b border-slate-800 flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+                          <div className="flex-1">
                             <SmartSearchBar
                               variant="dark"
                               value={meterSearch}
                               onChange={setMeterSearch}
                               resultCount={filteredMetersList.length}
                               totalCount={meters.length}
-                              placeholder="Smart search Water Meter ID, meter tag #, brand, linked account #, consumer name, status, or remarks..."
+                              placeholder="Search Water Meter ID, meter tag #, brand, linked account #, consumer name, or remarks..."
                               id="admin-meters-smart-search"
                             />
                           </div>
 
-                          <div className="flex items-center gap-2 w-full sm:w-auto">
+                          <div className="flex items-center gap-2 shrink-0">
                             <select
                               value={meterStatusFilter}
                               onChange={(e) => setMeterStatusFilter(e.target.value as any)}
-                              className="min-h-[42px] bg-slate-950 border border-slate-800 text-slate-200 rounded-xl px-3 py-2 text-xs font-bold focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 cursor-pointer w-full sm:w-auto"
+                              className="min-h-[40px] bg-slate-950 border border-slate-800 text-slate-200 rounded-lg px-3 py-2 text-xs font-medium focus:outline-none focus:border-blue-500 cursor-pointer w-full sm:w-auto"
                             >
-                              <option value="all">All Meter Statuses</option>
+                              <option value="all">All Statuses</option>
                               <option value="active">Active Only</option>
-                              <option value="unassigned">Pending Consumer IDs (Unassigned)</option>
+                              <option value="unassigned">Pending Consumer IDs</option>
                               <option value="inactive">Inactive Only</option>
                               <option value="damaged">Damaged Only</option>
-                              <option value="maintenance">Under Maintenance Only</option>
+                              <option value="maintenance">Under Maintenance</option>
                             </select>
 
                             {(meterSearch || meterStatusFilter !== 'all') && (
@@ -9755,7 +9567,7 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                                   setMeterSearch('');
                                   setMeterStatusFilter('all');
                                 }}
-                                className="min-h-[42px] px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs rounded-xl transition cursor-pointer whitespace-nowrap shrink-0 border border-slate-700"
+                                className="min-h-[40px] px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-xs rounded-lg transition cursor-pointer whitespace-nowrap shrink-0 border border-slate-700"
                               >
                                 Reset
                               </button>
@@ -9763,24 +9575,23 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                           </div>
                         </div>
 
-                        <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
                         <div className="overflow-x-auto">
                           <table className="w-full text-xs text-left border-collapse">
-                            <thead className="bg-slate-950 text-slate-300 font-bold uppercase text-[11px] tracking-wider border-b border-slate-800">
+                            <thead className="bg-slate-950/75 text-slate-400 font-semibold border-b border-slate-800">
                               <tr>
-                                <th className="px-4 py-3.5 whitespace-nowrap">Meter Tag #</th>
-                                <th className="px-4 py-3.5 whitespace-nowrap">Water Meter ID / Serial #</th>
-                                <th className="px-4 py-3.5 min-w-[150px]">Brand / Manufacturer</th>
-                                <th className="px-4 py-3.5 whitespace-nowrap">Installation Date</th>
-                                <th className="px-4 py-3.5 min-w-[185px]">Linked Consumer Account</th>
-                                <th className="px-4 py-3.5 whitespace-nowrap text-center min-w-[160px]">Operational Status</th>
-                                <th className="px-4 py-3.5 whitespace-nowrap text-right min-w-[175px]">Actions</th>
+                                <th className="px-4 py-3 whitespace-nowrap">Meter Tag #</th>
+                                <th className="px-4 py-3 whitespace-nowrap">Water Meter ID / Serial #</th>
+                                <th className="px-4 py-3 min-w-[150px]">Brand / Model</th>
+                                <th className="px-4 py-3 whitespace-nowrap">Installed</th>
+                                <th className="px-4 py-3 min-w-[190px]">Linked Consumer</th>
+                                <th className="px-4 py-3 whitespace-nowrap min-w-[150px]">Status</th>
+                                <th className="px-4 py-3 whitespace-nowrap text-right min-w-[175px]">Actions</th>
                               </tr>
                             </thead>
-                            <tbody className="divide-y divide-slate-800/80 text-slate-200 font-medium bg-slate-900">
+                            <tbody className="divide-y divide-slate-800/75 text-slate-200">
                               {filteredMetersList.length === 0 ? (
                                 <tr>
-                                  <td colSpan={7} className="px-6 py-12 text-center text-slate-500 text-xs">
+                                  <td colSpan={7} className="px-6 py-12 text-center text-slate-400 text-xs">
                                     No water meters found matching your filter criteria.
                                   </td>
                                 </tr>
@@ -9798,114 +9609,124 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                                       key={`meter-inv-${m.meterNumber || m.serialNumber || mIdx}`}
                                       onClick={() => setViewingMeterDetailModal(m)}
                                       title="Click row to view complete water meter & linked account details"
-                                      className="hover:bg-slate-800/70 transition-colors cursor-pointer"
+                                      className="hover:bg-slate-800/45 transition-colors cursor-pointer"
                                     >
                                       {/* Meter Tag # */}
-                                      <td className="px-4 py-3.5 whitespace-nowrap">
+                                      <td className="px-4 py-3.5 whitespace-nowrap align-top">
                                         {isTagPending ? (
-                                          <span className="text-[10px] font-bold text-amber-300 bg-amber-950/60 px-2 py-0.5 rounded border border-amber-800/60 inline-block">
+                                          <span className="text-xs font-medium text-amber-300">
                                             Pending in Consumers
                                           </span>
                                         ) : (
-                                          <div className="flex items-center gap-1.5 font-mono tabular-nums text-white font-black text-xs">
-                                            <Tag className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-                                            <span>{m.meterNumber}</span>
-                                          </div>
+                                          <span className="font-mono tabular-nums text-white font-semibold">
+                                            {m.meterNumber}
+                                          </span>
                                         )}
                                       </td>
 
-                                      {/* Physical Water Meter ID / Serial # (Restricted strictly to Water Meters module) */}
-                                      <td className="px-4 py-3.5 whitespace-nowrap">
+                                      {/* Physical Water Meter ID / Serial # */}
+                                      <td className="px-4 py-3.5 whitespace-nowrap align-top">
                                         {m.serialNumber ? (
-                                          <span className="font-mono tabular-nums text-xs font-bold text-indigo-300">
+                                          <span className="font-mono tabular-nums font-medium text-indigo-300">
                                             {m.serialNumber}
                                           </span>
                                         ) : (
-                                          <span className="text-[11px] text-slate-500 font-mono">—</span>
+                                          <span className="text-slate-500 font-mono">—</span>
                                         )}
                                       </td>
 
                                       {/* Brand */}
-                                      <td className="px-4 py-3.5">
-                                        <span className="font-bold text-slate-200 text-xs block">{m.brand}</span>
-                                        <span className="text-[10px] text-slate-400">
-                                          {m.size ? `${m.size} · ` : ''}Mechanical Meter
+                                      <td className="px-4 py-3.5 align-top">
+                                        <span className="font-semibold text-slate-100 block">{m.brand}</span>
+                                        <span className="text-[11px] text-slate-400">
+                                          {m.size ? `${m.size} · ` : ''}Mechanical
                                         </span>
                                       </td>
 
                                       {/* Date */}
-                                      <td className="px-4 py-3.5 font-mono tabular-nums text-slate-400 whitespace-nowrap text-xs">
+                                      <td className="px-4 py-3.5 font-mono tabular-nums text-slate-400 whitespace-nowrap align-top">
                                         {m.installationDate || 'N/A'}
                                       </td>
 
                                       {/* Linked Consumer */}
-                                      <td className="px-4 py-3.5">
+                                      <td className="px-4 py-3.5 align-top">
                                         {displayAccountNumber ? (
-                                          <div className="flex flex-col gap-0.5">
-                                            <div className="flex items-center gap-1.5">
-                                              <span className="font-mono tabular-nums font-bold text-sky-400 text-xs">#{displayAccountNumber}</span>
+                                          <div className="space-y-0.5">
+                                            <div className="flex items-baseline gap-1.5 flex-wrap">
+                                              <span className="font-mono tabular-nums font-semibold text-sky-400">
+                                                #{displayAccountNumber}
+                                              </span>
                                               {linkedConsumer?.consumerType && (
-                                                <span className="px-1.5 py-0.2 bg-slate-800 text-slate-300 rounded text-[9px] font-sans border border-slate-700">
-                                                  {linkedConsumer.consumerType}
+                                                <span className="text-[11px] text-slate-400">
+                                                  · {linkedConsumer.consumerType}
                                                 </span>
                                               )}
                                             </div>
-                                            <span className="text-white font-semibold text-[11px] truncate max-w-[190px]" title={linkedConsumer?.name}>
+                                            <span
+                                              className="text-slate-200 font-medium text-[11px] block truncate max-w-[200px]"
+                                              title={linkedConsumer?.name}
+                                            >
                                               {linkedConsumer?.name || 'Consumer Assigned'}
                                             </span>
                                           </div>
                                         ) : linkedInstallReq ? (
-                                          <div className="flex flex-col gap-0.5">
-                                            <span className="text-[10px] font-bold text-amber-300 bg-amber-950/50 px-2 py-0.5 rounded border border-amber-800/60 w-fit">
+                                          <div className="space-y-0.5">
+                                            <span className="text-[11px] font-medium text-amber-300 block">
                                               Pending Consumer IDs
                                             </span>
-                                            <span className="text-slate-200 font-semibold text-[11px] truncate max-w-[190px]" title={linkedInstallReq.consumerName}>
+                                            <span
+                                              className="text-slate-200 font-medium text-[11px] block truncate max-w-[200px]"
+                                              title={linkedInstallReq.consumerName}
+                                            >
                                               {linkedInstallReq.consumerName}
                                             </span>
                                           </div>
                                         ) : (
-                                          <span className="text-[10px] font-bold text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800 inline-block">
-                                            UNASSIGNED
-                                          </span>
+                                          <span className="text-xs text-slate-500">Unassigned</span>
                                         )}
                                       </td>
 
-                                      {/* Status & Remarks Preview */}
-                                      <td className="px-4 py-3.5 text-center">
-                                        <div className="inline-flex flex-col items-center gap-1">
-                                          <span className={`px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider border shadow-2xs inline-flex items-center gap-1 whitespace-nowrap ${
-                                            statusNorm === 'active'
-                                              ? 'bg-emerald-950/80 text-emerald-300 border-emerald-800/80'
-                                              : statusNorm === 'damaged'
-                                              ? 'bg-rose-950/80 text-rose-300 border-rose-800/80'
-                                              : statusNorm === 'maintenance'
-                                              ? 'bg-amber-950/80 text-amber-300 border-amber-800/80'
-                                              : 'bg-slate-800 text-slate-300 border-slate-700'
-                                          }`}>
+                                      {/* Operational Status (Zero-Pill Semantic Display) */}
+                                      <td className="px-4 py-3.5 align-top">
+                                        <div className="space-y-0.5">
+                                          <span
+                                            className={`inline-flex items-center gap-1.5 font-semibold whitespace-nowrap ${
+                                              statusNorm === 'active'
+                                                ? 'text-emerald-400'
+                                                : statusNorm === 'damaged'
+                                                ? 'text-rose-400'
+                                                : statusNorm === 'maintenance'
+                                                ? 'text-amber-300'
+                                                : 'text-slate-400'
+                                            }`}
+                                          >
                                             {statusNorm === 'active' ? (
-                                              <CheckCircle className="w-3 h-3 shrink-0" />
+                                              <CheckCircle className="w-3.5 h-3.5 shrink-0" />
                                             ) : statusNorm === 'damaged' ? (
-                                              <AlertTriangle className="w-3 h-3 shrink-0" />
+                                              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                                             ) : statusNorm === 'maintenance' ? (
-                                              <Wrench className="w-3 h-3 shrink-0" />
+                                              <Wrench className="w-3.5 h-3.5 shrink-0" />
                                             ) : (
-                                              <XCircle className="w-3 h-3 shrink-0" />
+                                              <XCircle className="w-3.5 h-3.5 shrink-0" />
                                             )}
                                             <span>{statusLabel}</span>
                                           </span>
                                           {m.remarks && (
                                             <span
-                                              className="text-[10px] text-slate-400 max-w-[170px] truncate block"
+                                              className="text-[11px] text-slate-400 max-w-[180px] truncate block"
                                               title={m.remarks}
                                             >
-                                              Note: {m.remarks}
+                                              {m.remarks}
                                             </span>
                                           )}
                                         </div>
                                       </td>
 
                                       {/* Actions */}
-                                      <td className="px-4 py-3.5 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                                      <td
+                                        className="px-4 py-3.5 text-right whitespace-nowrap align-top"
+                                        onClick={(e) => e.stopPropagation()}
+                                      >
                                         <div className="flex items-center justify-end gap-1.5">
                                           <button
                                             type="button"
@@ -9913,7 +9734,7 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                                               e.stopPropagation();
                                               openMeterEditModal(m);
                                             }}
-                                            className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-sky-300 border border-slate-700 rounded-lg text-xs font-bold transition cursor-pointer inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+                                            className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-sky-300 border border-slate-700 rounded-lg text-xs font-semibold transition cursor-pointer inline-flex items-center gap-1 whitespace-nowrap shrink-0"
                                             title="Update Water Meter Status & Notify Consumer"
                                           >
                                             <Edit3 className="w-3.5 h-3.5" />
@@ -9925,7 +9746,7 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                                               e.stopPropagation();
                                               handleDeleteMeter(m);
                                             }}
-                                            className="px-2.5 py-1.5 bg-rose-950/60 hover:bg-rose-900/80 text-rose-300 border border-rose-800/60 rounded-lg text-xs font-bold transition cursor-pointer inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+                                            className="px-2.5 py-1.5 bg-slate-900 hover:bg-rose-950/70 text-rose-400 hover:text-rose-300 border border-slate-800 hover:border-rose-800/70 rounded-lg text-xs font-semibold transition cursor-pointer inline-flex items-center gap-1 whitespace-nowrap shrink-0"
                                             title="Deregister Meter"
                                           >
                                             <Trash2 className="w-3.5 h-3.5" />
@@ -9948,7 +9769,6 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                           itemName="water meters"
                         />
                       </div>
-                      </>
                     );
                   })()}
                 </>
@@ -10322,56 +10142,91 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
           )}
 
           {/* 8. PUBLIC ANNOUNCEMENTS & CUSTOMER SERVICE MODULE */}
-          {activeTab === 'announcements' && (
+          {activeTab === 'announcements' && (() => {
+            const formatAnnCatLabel = (cat?: string) => {
+              switch (String(cat || '').toLowerCase()) {
+                case 'disruption':
+                case 'emergency':
+                case 'alert':
+                  return 'Service Interruption';
+                case 'maintenance':
+                  return 'Preventive Maintenance';
+                case 'event':
+                  return 'Community Event';
+                default:
+                  return 'General Notice';
+              }
+            };
+            const getAnnCatColor = (cat?: string) => {
+              switch (String(cat || '').toLowerCase()) {
+                case 'disruption':
+                case 'emergency':
+                case 'alert':
+                  return 'text-rose-400';
+                case 'maintenance':
+                  return 'text-amber-400';
+                case 'event':
+                  return 'text-emerald-400';
+                default:
+                  return 'text-sky-400';
+              }
+            };
+            const filteredAnnouncementsList = announcements
+              .filter(ann => smartMatch(announcementSearch, [ann.title, ann.content, ann.category, ann.date, ann.postedBy]))
+              .sort(compareAnnouncementsCanonical);
+
+            return (
             <div className="space-y-6 animate-fade-in" id="announcements-tab">
               {/* Header & Sub-tab Switcher */}
-              <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
-                  <h3 className="text-base font-bold text-slate-900 tracking-tight">
-                    {announcementsSubTab === 'customer_service' ? 'Customer Service & Inquiries Desk' : 'Public Advisories & Bulletin Announcements'}
+                  <h3 className="text-lg font-semibold text-white tracking-tight">
+                    {announcementsSubTab === 'customer_service'
+                      ? 'Customer Service & Inquiries Desk'
+                      : 'Public Advisories & Announcements'}
                   </h3>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    {announcementsSubTab === 'customer_service' 
-                      ? 'Review and respond to consumer service requests, water leak tickets, and emergency inquiries.' 
-                      : 'Publish emergency maintenance schedules, water disruption notices, and municipal advisories.'}
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    {announcementsSubTab === 'customer_service'
+                      ? 'Review and respond to customer service requests, leak reports, and billing inquiries.'
+                      : 'Publish water interruption alerts, maintenance schedules, and district announcements.'}
                   </p>
                 </div>
 
-                <div className="flex items-center space-x-2 bg-slate-100 p-1 rounded-xl shrink-0">
+                <div className="flex items-center gap-1.5 bg-slate-950 border border-slate-800 p-1 rounded-xl shrink-0">
                   <button
                     type="button"
                     onClick={() => handleAnnouncementsSubTabChange('bulletin')}
-                    className={`px-4 py-2 rounded-lg text-xs font-bold transition flex items-center space-x-2 cursor-pointer ${
+                    className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition flex items-center gap-2 cursor-pointer ${
                       announcementsSubTab === 'bulletin'
-                        ? 'bg-white text-blue-600 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
+                        ? 'bg-blue-600 text-white'
+                        : 'text-slate-300 hover:text-white hover:bg-slate-800'
                     }`}
                   >
                     <BookOpen className="h-3.5 w-3.5" />
-                    <span>Advisories Bulletin</span>
-                    <span className="text-[10px] px-1.5 py-0.2 bg-slate-200 text-slate-700 rounded-full font-mono font-bold">
-                      {announcements.length}
+                    <span>Advisories</span>
+                    <span className="font-mono tabular-nums text-[11px] opacity-85">
+                      ({announcements.length})
                     </span>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => handleAnnouncementsSubTabChange('customer_service')}
-                    className={`px-4 py-2 rounded-lg text-xs font-bold transition flex items-center space-x-2 cursor-pointer ${
+                    className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition flex items-center gap-2 cursor-pointer ${
                       announcementsSubTab === 'customer_service'
-                        ? 'bg-white text-blue-600 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
+                        ? 'bg-blue-600 text-white'
+                        : 'text-slate-300 hover:text-white hover:bg-slate-800'
                     }`}
                   >
-                    <MessageSquare className="h-3.5 w-3.5 text-rose-500" />
+                    <MessageSquare className="h-3.5 w-3.5" />
                     <span>Customer Service</span>
                     {pendingReportsCount > 0 ? (
-                      <span className="text-[10px] px-1.5 py-0.2 bg-rose-500 text-white rounded-full font-mono font-black shadow-2xs">
+                      <span className="text-[11px] px-1.5 py-0.5 bg-rose-600 text-white rounded-md font-mono tabular-nums font-bold">
                         {pendingReportsCount}
                       </span>
                     ) : (
-                      <span className="text-[10px] px-1.5 py-0.2 bg-slate-200 text-slate-700 rounded-full font-mono font-bold">
-                        {reports.length}
+                      <span className="font-mono tabular-nums text-[11px] opacity-85">
+                        ({reports.length})
                       </span>
                     )}
                   </button>
@@ -10380,81 +10235,96 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
 
               {/* Sub-tab A: Public Advisories Bulletin */}
               {announcementsSubTab === 'bulletin' && (
-                <div className="space-y-6 animate-fade-in">
+                <div className="space-y-5 animate-fade-in">
                   <div className="flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-3">
                     <div className="flex-1 sm:max-w-lg">
                       <SmartSearchBar
-                        variant="light"
+                        variant="dark"
                         value={announcementSearch}
                         onChange={setAnnouncementSearch}
-                        resultCount={announcements.filter(ann => smartMatch(announcementSearch, [ann.title, ann.content, ann.category, ann.date, ann.postedBy])).length}
+                        resultCount={filteredAnnouncementsList.length}
                         totalCount={announcements.length}
-                        placeholder="Smart search public advisories by title, category, content, date, or author..."
+                        placeholder="Search advisories by title, category, message, date, or author..."
                         id="admin-announcements-smart-search"
                       />
                     </div>
-                    
+
                     <button
+                      type="button"
                       onClick={() => setShowAddAnnouncement(!showAddAnnouncement)}
-                      className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs uppercase tracking-wider transition flex items-center justify-center space-x-2 cursor-pointer shadow-xs shrink-0"
+                      className="px-4 py-2.5 bg-blue-600 hover:bg-blue-500 text-white font-semibold rounded-xl text-xs transition inline-flex items-center justify-center gap-2 cursor-pointer shrink-0 whitespace-nowrap"
                     >
-                      <Plus className="h-4.5 w-4.5" />
-                      <span>Publish Advisory Notice</span>
+                      <Plus className="h-4 w-4" />
+                      <span>{showAddAnnouncement ? 'Close Form' : 'Publish New Advisory'}</span>
                     </button>
                   </div>
 
                   {/* Add Announcement Form */}
                   {showAddAnnouncement && (
-                    <form onSubmit={handleCreateAnnouncement} className="bg-white border border-slate-200 p-6 rounded-2xl shadow-lg space-y-4 max-w-2xl">
-                      <h4 className="text-sm font-bold uppercase text-slate-850">Publish Advisory Bulletin specs</h4>
+                    <form
+                      onSubmit={handleCreateAnnouncement}
+                      className="bg-slate-900 border border-slate-800 p-6 rounded-2xl space-y-4 max-w-2xl"
+                    >
+                      <div>
+                        <h4 className="text-sm font-semibold text-white">New Public Advisory</h4>
+                        <p className="text-xs text-slate-400 mt-0.5">
+                          Published notices immediately appear on the public Landing Page and in every customer&apos;s Notification Center.
+                        </p>
+                      </div>
                       <div className="space-y-4">
                         <div>
-                          <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Notice Title</label>
-                          <input 
-                            type="text" 
+                          <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                            Advisory Title
+                          </label>
+                          <input
+                            type="text"
                             required
-                            placeholder="e.g. Pipeline Disruption Natumolan Station"
+                            placeholder="e.g. Scheduled Pipeline Maintenance at Natumolan Station"
                             value={newAnnouncement.title}
                             onChange={(e) => setNewAnnouncement({ ...newAnnouncement, title: e.target.value })}
-                            className="w-full bg-slate-50 border border-slate-200 rounded-lg py-2 px-3 text-xs"
+                            className="w-full bg-slate-950 border border-slate-700 focus:border-sky-500 rounded-xl py-2.5 px-3.5 text-sm text-white outline-none"
                           />
                         </div>
                         <div>
-                          <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Notice Category</label>
+                          <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                            Category
+                          </label>
                           <select
                             value={newAnnouncement.category}
                             onChange={(e: any) => setNewAnnouncement({ ...newAnnouncement, category: e.target.value })}
-                            className="bg-slate-50 border border-slate-200 rounded-lg py-2.5 px-3 text-xs font-bold text-slate-700"
+                            className="w-full sm:w-auto bg-slate-950 border border-slate-700 focus:border-sky-500 rounded-xl py-2.5 px-3.5 text-sm text-white outline-none"
                           >
-                            <option value="disruption">Service Disruption / Interruption</option>
+                            <option value="disruption">Service Interruption</option>
                             <option value="maintenance">Preventive Maintenance</option>
                             <option value="event">Community Event</option>
-                            <option value="info">General Info Announcement</option>
+                            <option value="info">General Notice</option>
                           </select>
                         </div>
                         <div>
-                          <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Notice Content Context</label>
-                          <textarea 
+                          <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                            Advisory Details
+                          </label>
+                          <textarea
                             rows={4}
                             required
-                            placeholder="Tell the water consumers about this schedule..."
+                            placeholder="Provide affected barangays, schedule, and instructions for water consumers..."
                             value={newAnnouncement.content}
                             onChange={(e) => setNewAnnouncement({ ...newAnnouncement, content: e.target.value })}
-                            className="w-full bg-slate-50 border border-slate-200 rounded-lg py-2 px-3 text-xs"
-                          ></textarea>
+                            className="w-full bg-slate-950 border border-slate-700 focus:border-sky-500 rounded-xl py-2.5 px-3.5 text-sm text-white outline-none"
+                          />
                         </div>
                       </div>
-                      <div className="flex justify-end space-x-2 pt-2 border-t border-slate-100">
-                        <button 
-                          type="button" 
-                          onClick={() => setShowAddAnnouncement(false)} 
-                          className="px-4.5 py-2 bg-slate-100 border border-slate-200 rounded-lg text-xs font-bold text-slate-705 cursor-pointer"
+                      <div className="flex justify-end gap-2 pt-3 border-t border-slate-800">
+                        <button
+                          type="button"
+                          onClick={() => setShowAddAnnouncement(false)}
+                          className="px-4 py-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-xl text-xs font-semibold text-slate-200 transition cursor-pointer"
                         >
                           Cancel
                         </button>
-                        <button 
-                          type="submit" 
-                          className="px-4.5 py-2 bg-blue-600 text-white rounded-lg text-xs font-bold cursor-pointer"
+                        <button
+                          type="submit"
+                          className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-semibold transition cursor-pointer"
                         >
                           Publish Advisory
                         </button>
@@ -10462,52 +10332,69 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                     </form>
                   )}
 
-                  {/* Announcements list */}
-                  <div className="space-y-4">
-                    {announcements
-                      .filter(ann => smartMatch(announcementSearch, [ann.title, ann.content, ann.category, ann.date, ann.postedBy]))
-                      .sort(compareAnnouncementsCanonical)
-                      .map((ann, aIdx) => (
-                      <div
-                        key={`ann-card-${ann.id || aIdx}`}
-                        onClick={() => setViewingAnnouncementModal(ann)}
-                        title="Click advisory card to view complete announcement details"
-                        className="bg-white border border-slate-200 hover:border-blue-400 rounded-2xl p-6 shadow-sm hover:shadow-md transition flex flex-col justify-between cursor-pointer"
-                      >
-                        <div>
-                          <div className="flex justify-between items-center text-xs font-bold mb-2">
-                            <span className="text-blue-600 bg-blue-50 border border-blue-105 px-2 py-0.5 rounded text-[10px] uppercase">{ann.category}</span>
-                            <span className="text-slate-400">{ann.date}</span>
+                  {/* Announcements List or Empty State */}
+                  {filteredAnnouncementsList.length === 0 ? (
+                    <div className="bg-slate-900 border border-slate-800 rounded-2xl p-10 text-center space-y-2">
+                      <BookOpen className="h-7 w-7 text-slate-500 mx-auto" />
+                      <p className="text-sm font-semibold text-slate-200">
+                        {announcementSearch.trim()
+                          ? `No advisories match "${announcementSearch}"`
+                          : 'No public advisories published yet'}
+                      </p>
+                      <p className="text-xs text-slate-400">
+                        Click &ldquo;Publish New Advisory&rdquo; above to share water schedules or service updates with residents.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="space-y-3.5">
+                      {filteredAnnouncementsList.map((ann, aIdx) => (
+                        <div
+                          key={`ann-card-${ann.id || aIdx}`}
+                          onClick={() => setViewingAnnouncementModal(ann)}
+                          title="Click to view full advisory details"
+                          className="bg-slate-900 border border-slate-800 hover:border-slate-700 rounded-2xl p-5 transition flex flex-col justify-between gap-3 cursor-pointer"
+                        >
+                          <div className="space-y-1.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                              <span className={`font-semibold ${getAnnCatColor(ann.category)}`}>
+                                {formatAnnCatLabel(ann.category)}
+                              </span>
+                              <span className="text-slate-400 font-mono tabular-nums">{ann.date}</span>
+                            </div>
+                            <h4 className="text-base font-semibold text-white leading-snug">
+                              {ann.title}
+                            </h4>
+                            <p className="text-sm text-slate-300 leading-relaxed">{ann.content}</p>
                           </div>
-                          <h4 className="text-base font-extrabold text-slate-900">{ann.title}</h4>
-                          <p className="text-xs text-slate-600 mt-2 leading-relaxed">{ann.content}</p>
-                        </div>
-                        <div className="pt-3 border-t border-slate-50 mt-4 flex justify-between items-center text-[10px] uppercase font-bold text-slate-400">
-                          <span>Posted by: {ann.postedBy}</span>
-                          <div className="flex items-center space-x-3" onClick={(e) => e.stopPropagation()}>
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setEditingAnnouncementModal({ ...ann });
-                              }}
-                              className="text-blue-600 hover:underline cursor-pointer"
-                            >
-                              Edit
-                            </button>
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleDeleteAnnouncement(ann);
-                              }}
-                              className="text-rose-600 hover:underline cursor-pointer"
-                            >
-                              Delete
-                            </button>
+                          <div className="pt-3 border-t border-slate-800/80 flex flex-wrap justify-between items-center gap-2 text-xs text-slate-400">
+                            <span>Posted by {ann.postedBy || 'TWD Administration'}</span>
+                            <div className="flex items-center gap-3" onClick={(e) => e.stopPropagation()}>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setEditingAnnouncementModal({ ...ann });
+                                }}
+                                className="text-sky-400 hover:text-sky-300 font-medium cursor-pointer"
+                              >
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleDeleteAnnouncement(ann);
+                                }}
+                                className="text-rose-400 hover:text-rose-300 font-medium cursor-pointer"
+                              >
+                                Delete
+                              </button>
+                            </div>
                           </div>
                         </div>
-                      </div>
-                    ))}
-                  </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -10525,7 +10412,8 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                 </div>
               )}
             </div>
-          )}
+            );
+          })()}
 
           {/* 5. BILLS MODULE */}
           {activeTab === 'bills' && (
@@ -11253,7 +11141,7 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                   <h3 className="text-xl font-black uppercase tracking-tight mt-1 text-white">Process Consumer Payments & Issue Official Receipts (OR)</h3>
                   <p className="text-xs text-emerald-200/80 mt-0.5">Search consumer by Account Number, Name, Phone, or Meter Tag # to process cash payments and issue official receipts.</p>
                 </div>
-                <div className="bg-emerald-950/90 border border-emerald-800/80 p-4 rounded-2xl text-center shrink-0 min-w-[200px]">
+                <div className="bg-emerald-950/90 border border-emerald-800/80 p-4 rounded-2xl text-center shrink-0 w-full sm:w-auto sm:min-w-[200px]">
                   <span className="text-2xl font-black text-emerald-400 font-mono block">
                     ₱{readings.filter(r => r.paymentStatus === 'paid' || r.paymentStatus === 'partial').reduce((acc, r) => acc + (r.paidAmount || 0), 0).toFixed(2)}
                   </span>
@@ -11352,7 +11240,7 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                               <div className="flex items-center space-x-2">
                                 <span className="font-mono font-bold text-blue-600 text-xs">#{c.accountNumber}</span>
                                 {c.meterNumber && (
-                                  <span className="bg-slate-200 text-slate-700 text-[9px] font-mono px-1.5 py-0.2 rounded font-semibold">{c.meterNumber}</span>
+                                  <span className="bg-slate-200 text-slate-700 text-[9px] font-mono px-1.5 py-0.5 rounded font-semibold">{c.meterNumber}</span>
                                 )}
                               </div>
                               <h5 className="font-extrabold text-slate-900 text-xs mt-0.5">{c.name}</h5>
@@ -11583,12 +11471,12 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                                         <div className="flex items-center space-x-2">
                                           <span className="font-bold text-slate-900">{r.billingPeriod}</span>
                                           {st.isPartial ? (
-                                            <span className="bg-amber-100 text-amber-800 text-[9px] font-black px-1.5 py-0.2 rounded uppercase">PARTIAL</span>
+                                            <span className="bg-amber-100 text-amber-800 text-[9px] font-black px-1.5 py-0.5 rounded uppercase">PARTIAL</span>
                                           ) : (
-                                            <span className="bg-rose-100 text-rose-800 text-[9px] font-black px-1.5 py-0.2 rounded uppercase">UNPAID</span>
+                                            <span className="bg-rose-100 text-rose-800 text-[9px] font-black px-1.5 py-0.5 rounded uppercase">UNPAID</span>
                                           )}
                                           {isOverdue && (
-                                            <span className="bg-purple-100 text-purple-800 text-[9px] font-black px-1.5 py-0.2 rounded uppercase">OVERDUE</span>
+                                            <span className="bg-purple-100 text-purple-800 text-[9px] font-black px-1.5 py-0.5 rounded uppercase">OVERDUE</span>
                                           )}
                                         </div>
                                         <div className="text-[10px] text-slate-500 font-mono mt-0.5">
@@ -12303,7 +12191,7 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
               {/* VIEW 1: ADMINISTRATOR PROFILE & DISTRICT SETTINGS */}
               {settingsSubTab === 'profile' && (
                 <div className="space-y-6">
-                  <div className="bg-white border border-slate-200 rounded-3xl p-8 max-w-3xl shadow-sm space-y-6">
+                  <div className="bg-white border border-slate-200 rounded-3xl p-4 sm:p-6 lg:p-8 max-w-3xl shadow-sm space-y-6">
                     <div className="border-b border-slate-100 pb-4">
                       <h3 className="text-base font-black text-slate-900 uppercase">Administrator Profile Settings</h3>
                       <p className="text-xs text-slate-500 mt-0.5">Manage your administrative credentials and security options.</p>
@@ -12725,7 +12613,7 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                               <span className="font-extrabold text-white text-sm flex items-center gap-1.5">
                                 {bgConsumers.length} Total
                                 {pendingCount > 0 && (
-                                  <span className="text-[9px] px-1.5 py-0.2 bg-amber-950/80 text-amber-400 rounded border border-amber-800/60 font-semibold">
+                                  <span className="text-[9px] px-1.5 py-0.5 bg-amber-950/80 text-amber-400 rounded border border-amber-800/60 font-semibold">
                                     {pendingCount} new
                                   </span>
                                 )}
@@ -12956,7 +12844,7 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                         className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
                           barangayZoneFilter === 'all'
                             ? 'bg-blue-600 text-white shadow-xs'
-                            : 'bg-slate-900 text-slate-300 border border-slate-800 hover:bg-slate-850'
+                            : 'bg-slate-900 text-slate-300 border border-slate-800 hover:bg-slate-800'
                         }`}
                       >
                         All Zones ({allInBarangay.length})
@@ -12971,11 +12859,11 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                             className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1.5 ${
                               barangayZoneFilter === st
                                 ? 'bg-blue-600 text-white shadow-xs'
-                                : 'bg-slate-900 text-slate-300 border border-slate-800 hover:bg-slate-850'
+                                : 'bg-slate-900 text-slate-300 border border-slate-800 hover:bg-slate-800'
                             }`}
                           >
                             <span>{st}</span>
-                            <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-black/40 text-slate-200 font-mono font-bold">
+                            <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-black/40 text-slate-200 font-mono font-bold">
                               {stCount}
                             </span>
                           </button>
@@ -14143,7 +14031,7 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
                   <label className="block text-xs font-semibold text-slate-300 mb-1.5">
                     Extension Days to Grant
                   </label>
-                  <div className="grid grid-cols-5 gap-2">
+                  <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
                     {[3, 5, 7, 10, 15].map(days => (
                       <button
                         key={`ext-days-${days}`}
@@ -16176,15 +16064,33 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
         zIndexClass="z-50"
         ariaLabel="District Advisory Complete Details"
       >
-        {viewingAnnouncementModal && (
+        {viewingAnnouncementModal && (() => {
+          const catLower = String(viewingAnnouncementModal.category || 'info').toLowerCase();
+          const modalTone =
+            catLower === 'disruption' || catLower === 'emergency' || catLower === 'alert'
+              ? 'danger'
+              : catLower === 'maintenance'
+              ? 'warning'
+              : catLower === 'event'
+              ? 'success'
+              : 'info';
+          const modalCatLabel =
+            catLower === 'disruption' || catLower === 'emergency' || catLower === 'alert'
+              ? 'Service Interruption'
+              : catLower === 'maintenance'
+              ? 'Preventive Maintenance'
+              : catLower === 'event'
+              ? 'Community Event'
+              : 'General Notice';
+          return (
           <>
             <NotificationModalHeader
               title={viewingAnnouncementModal.title}
               idCode={viewingAnnouncementModal.id}
-              status={{ label: viewingAnnouncementModal.category, tone: 'info' }}
+              status={{ label: modalCatLabel, tone: modalTone }}
               category={`Posted by ${viewingAnnouncementModal.postedBy}`}
               timestamp={viewingAnnouncementModal.date}
-              tone="info"
+              tone={modalTone}
               icon={<BookOpen className="h-4 w-4" />}
               onClose={() => setViewingAnnouncementModal(null)}
             />
@@ -16214,7 +16120,8 @@ export default function AdminPortal({ currentUser, onLogout }: AdminPortalProps)
               </ModalButton>
             </ModalFooter>
           </>
-        )}
+          );
+        })()}
       </Modal>
 
       {/* Baymax 2.0 AI Admin Companion Widget */}
